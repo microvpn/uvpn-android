@@ -6,3 +6,4 @@ prebuilt/
 .idea/
 app/.cxx/
 .kotlin/
+*.ovpn

@@ -1,0 +1,38 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+# ci.sh — uvpn-android CI entry point: build the APK, then run the
+# emulator end-to-end test (which needs /dev/kvm and the android-35
+# x86_64 system image; it is skipped with SKIP_EMULATOR=1, e.g. on
+# runners without KVM).
+#
+# Prereqs: ANDROID_HOME (SDK with platform 35, NDK 27, CMake 3.22),
+# JAVA_HOME (JDK 17+), OpenSSL prebuilts (scripts/build-openssl-android.sh),
+# sibling uvpn/libdco checkouts, stock OpenVPN >= 2.7 for the e2e.
+#
+# Usage:  bash scripts/ci.sh
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$SCRIPT_DIR/.."
+cd "$ROOT"
+
+export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
+[ -f local.properties ] || echo "sdk.dir=${ANDROID_HOME:-$HOME/Android/Sdk}" > local.properties
+
+if [ ! -d prebuilt/arm64-v8a ] || [ ! -d prebuilt/x86_64 ]; then
+    echo "[ci] Building OpenSSL prebuilts..."
+    ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/ndk/* | sort -V | tail -1)}" \
+        bash scripts/build-openssl-android.sh
+fi
+
+echo "[ci] Building APK..."
+./gradlew --no-daemon assembleDebug
+
+if [ "${SKIP_EMULATOR:-0}" = 1 ]; then
+    echo "[ci] SKIP_EMULATOR=1 — done (build only)."
+    exit 0
+fi
+
+echo "[ci] Running emulator end-to-end test..."
+bash scripts/emulator-e2e-test.sh

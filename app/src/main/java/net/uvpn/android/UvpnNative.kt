@@ -18,6 +18,9 @@ object UvpnNative {
         fun onSocketCreated(fd: Int)
         fun onAddrAdd(addr: String, prefixLen: Int)
         fun onRouteAdd(dst: String, prefixLen: Int)
+        fun onDnsAdd(addr: String)
+        fun onRedirectGateway()
+        fun onConfigured()
         fun onStopped()
     }
 
@@ -52,6 +55,21 @@ object UvpnNative {
     @JvmStatic
     fun onRouteAdd(dst: String, prefixLen: Int) {
         listener?.onRouteAdd(dst, prefixLen)
+    }
+
+    @JvmStatic
+    fun onDnsAdd(addr: String) {
+        listener?.onDnsAdd(addr)
+    }
+
+    @JvmStatic
+    fun onRedirectGateway() {
+        listener?.onRedirectGateway()
+    }
+
+    @JvmStatic
+    fun onConfigured() {
+        listener?.onConfigured()
     }
 
     @JvmStatic

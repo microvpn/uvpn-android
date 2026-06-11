@@ -49,7 +49,7 @@ void uvpn_request_stop(void);
 static JavaVM *g_vm;
 static jclass g_cls; /* net.uvpn.android.UvpnNative (global ref) */
 static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
-	g_on_stopped;
+	g_on_dns_add, g_on_redirect_gw, g_on_configured, g_on_stopped;
 
 static pthread_t g_thread;
 static int g_running;
@@ -124,6 +124,35 @@ static int cb_route_add(const char *ifname, const char *dst, int prefix,
 	return 0;
 }
 
+static void cb_dns_add(const char *addr)
+{
+	JNIEnv *env = jni_env();
+	jstring jaddr = (*env)->NewStringUTF(env, addr);
+
+	if (jaddr) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_dns_add, jaddr);
+		(*env)->DeleteLocalRef(env, jaddr);
+	}
+}
+
+static void cb_redirect_gateway(const char *ifname)
+{
+	(void)ifname;
+
+	JNIEnv *env = jni_env();
+
+	(*env)->CallStaticVoidMethod(env, g_cls, g_on_redirect_gw);
+}
+
+static void cb_configured(const char *ifname)
+{
+	(void)ifname;
+
+	JNIEnv *env = jni_env();
+
+	(*env)->CallStaticVoidMethod(env, g_cls, g_on_configured);
+}
+
 /* The device is recreated per connection (establish()); removals are
  * implicit in closing the fd, so del/link-up events need no Java side.
  */
@@ -155,6 +184,9 @@ static const struct platform_ops jni_ops = {
 	.addr_del = cb_addr_del,
 	.route_add = cb_route_add,
 	.route_del = cb_route_del,
+	.dns_add = cb_dns_add,
+	.redirect_gateway = cb_redirect_gateway,
+	.configured = cb_configured,
 	.socket_created = cb_socket_created,
 };
 
@@ -260,9 +292,16 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 						  "(Ljava/lang/String;I)V");
 	g_on_route_add = (*env)->GetStaticMethodID(env, g_cls, "onRouteAdd",
 						   "(Ljava/lang/String;I)V");
+	g_on_dns_add = (*env)->GetStaticMethodID(env, g_cls, "onDnsAdd",
+						 "(Ljava/lang/String;)V");
+	g_on_redirect_gw = (*env)->GetStaticMethodID(
+		env, g_cls, "onRedirectGateway", "()V");
+	g_on_configured = (*env)->GetStaticMethodID(env, g_cls, "onConfigured",
+						    "()V");
 	g_on_stopped = (*env)->GetStaticMethodID(env, g_cls, "onStopped",
 						 "()V");
 	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||
+	    !g_on_dns_add || !g_on_redirect_gw || !g_on_configured ||
 	    !g_on_stopped)
 		return JNI_ERR;
 

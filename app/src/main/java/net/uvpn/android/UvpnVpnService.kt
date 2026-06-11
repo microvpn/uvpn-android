@@ -48,6 +48,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         const val ACTION_DISCONNECT = "net.uvpn.android.DISCONNECT"
         const val EXTRA_CONFIG = "config"        // raw profile text
         const val EXTRA_PROFILE = "profile"      // name in the ProfileStore
+        const val EXTRA_USERNAME = "username"    // auth-user-pass (bare directive)
+        const val EXTRA_PASSWORD = "password"
         private const val TAG = "UvpnService"
         private const val CHANNEL = "uvpn"
         private const val MTU = 1416 // mirrors the native data plane
@@ -61,11 +63,15 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private var tunInterface: ParcelFileDescriptor? = null
     private val addrs = mutableListOf<Pair<String, Int>>()
+    private val routes = mutableListOf<Pair<String, Int>>()
+    private val dnsServers = mutableListOf<String>()
+    private var redirectGateway = false
     private var established = false
     private var engineRunning = false
     private var userStopped = false
     private var restartPending = false
 
+    private var pendingCredentials: Pair<String, String>? = null
     private var connectivity: ConnectivityManager? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var underlyingNetwork: Network? = null
@@ -100,6 +106,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     return START_NOT_STICKY
                 }
                 profile?.let { store.lastUsed = it }
+                val user = intent.getStringExtra(EXTRA_USERNAME)
+                val pass = intent.getStringExtra(EXTRA_PASSWORD)
+                pendingCredentials =
+                    if (user != null && pass != null) user to pass else null
                 startForeground(1, buildNotification("connecting"))
                 connect(config)
                 return START_STICKY
@@ -144,6 +154,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private fun startEngine(config: String) {
         addrs.clear()
+        routes.clear()
+        dnsServers.clear()
+        redirectGateway = false
         established = false
         UvpnNative.listener = this
         setState(State.CONNECTING, "handshaking")
@@ -154,7 +167,14 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         // profile has no dev directive
         val hasDev = config.lineSequence()
             .any { it.trim().let { l -> l == "dev" || l.startsWith("dev ") } }
-        confFile.writeText(if (hasDev) config else "dev tun0\n$config")
+        var text = if (hasDev) config else "dev tun0\n$config"
+        // a bare auth-user-pass directive + credentials from the UI: turn
+        // them into the inline block the engine understands
+        pendingCredentials?.let { (user, pass) ->
+            if (text.lineSequence().any { it.trim() == "auth-user-pass" })
+                text += "\n<auth-user-pass>\n$user\n$pass\n</auth-user-pass>\n"
+        }
+        confFile.writeText(text)
 
         val rc = UvpnNative.start(confFile.absolutePath)
         if (rc != 0) {
@@ -228,20 +248,37 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     }
 
     override fun onRouteAdd(dst: String, prefixLen: Int) {
-        // The engine reports all addresses (v4 and/or v6) before the
-        // first route (routes follow key installation); that first route
-        // completes what establish() needs.  Later route reports on a
-        // live interface are ignored — single-server pull only has the
-        // gateway route(s).
+        synchronized(routes) { routes.add(dst to prefixLen) }
+    }
+
+    override fun onDnsAdd(addr: String) {
+        synchronized(dnsServers) { dnsServers.add(addr) }
+    }
+
+    override fun onRedirectGateway() {
+        redirectGateway = true
+    }
+
+    override fun onConfigured() {
+        // One-shot from the engine: address(es), routes, DNS are all
+        // reported — everything a Builder needs is known.
         if (established) return
-        val snapshot = synchronized(addrs) { addrs.toList() }
-        if (snapshot.isEmpty()) {
-            log("uvpn: route before address, ignoring")
+        val addrSnap = synchronized(addrs) { addrs.toList() }
+        val routeSnap = synchronized(routes) { routes.toList() }
+        val dnsSnap = synchronized(dnsServers) { dnsServers.toList() }
+        if (addrSnap.isEmpty()) {
+            log("uvpn: configured without an address, ignoring")
             return
         }
         val builder = Builder().setSession("uvpn").setMtu(MTU)
-        snapshot.forEach { (a, plen) -> builder.addAddress(a, plen) }
-        builder.addRoute(dst, prefixLen)
+        addrSnap.forEach { (a, plen) -> builder.addAddress(a, plen) }
+        if (redirectGateway) {
+            builder.addRoute("0.0.0.0", 0)
+            if (addrSnap.any { it.first.contains(":") })
+                builder.addRoute("::", 0)
+        }
+        routeSnap.forEach { (d, plen) -> builder.addRoute(d, plen) }
+        dnsSnap.forEach { builder.addDnsServer(it) }
         underlyingNetwork?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         try {
             val pfd = builder.establish() ?: run {
@@ -252,8 +289,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             val rc = UvpnNative.attachTunFd(pfd.detachFd())
             if (rc == 0) {
                 established = true
-                val al = snapshot.joinToString(" ") { "${it.first}/${it.second}" }
-                log("uvpn: tun established and attached ($al, route $dst/$prefixLen)")
+                val al = addrSnap.joinToString(" ") { "${it.first}/${it.second}" }
+                val rl = (if (redirectGateway) listOf("default") else emptyList()) +
+                    routeSnap.map { "${it.first}/${it.second}" }
+                log("uvpn: tun established and attached ($al, routes ${rl.joinToString(" ")}" +
+                    (if (dnsSnap.isNotEmpty()) ", dns ${dnsSnap.joinToString(" ")}" else "") + ")")
                 setState(State.CONNECTED, al)
             } else {
                 log("uvpn: attachTunFd failed: $rc")
@@ -282,14 +322,17 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 if (state == State.CONNECTED && prev != null) {
                     handler.post { restartEngine("network changed") }
                 } else if (state == State.CONNECTING && prev == null) {
-                    // The engine's sockets were created (and protected)
-                    // before any usable network existed — they are bound
-                    // to nothing and every send fails.  Start over now
-                    // that connectivity exists.
-                    handler.post {
-                        if (state == State.CONNECTING)
+                    // Possibly the engine's sockets were created (and
+                    // protected) before any usable network existed — then
+                    // they are bound to nothing and every send fails.  But
+                    // this branch also fires for the callback's initial
+                    // (sticky) report moments after a normal start, so
+                    // give the in-flight handshake a moment: restart only
+                    // if still not connected.
+                    handler.postDelayed({
+                        if (state == State.CONNECTING && engineRunning)
                             restartEngine("network became available")
-                    }
+                    }, 3000)
                 }
             }
 

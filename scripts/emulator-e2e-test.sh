@@ -65,7 +65,7 @@ export ANDROID_AVD_HOME=/tmp/uvpn-avd-home
 SRV_LOG="/tmp/uvpn-emu-srv-$$.log"
 EMU_LOG="/tmp/uvpn-emu-$$.log"
 CONF="/tmp/uvpn-emu-profile-$$.ovpn"
-SRV_PID=""; EMU_PID=""
+SRV_PID=""; EMU_PID=""; VERIFY=""
 
 cleanup() {
     local rc=$?
@@ -84,7 +84,7 @@ cleanup() {
     [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null || true
     "$ADB" kill-server >/dev/null 2>&1 || true
     [ $rc -eq 0 ] && echo "[emu-e2e] ✓ PASSED"
-    rm -f "$SRV_LOG" "$EMU_LOG" "$CONF"
+    rm -f "$SRV_LOG" "$EMU_LOG" "$CONF" "$VERIFY"
     exit $rc
 }
 trap cleanup EXIT
@@ -99,6 +99,14 @@ trap cleanup EXIT
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 ip link set lo up
 
+# username/password check for --auth-user-pass-verify
+VERIFY="/tmp/uvpn-emu-verify-$$.sh"
+cat > "$VERIFY" <<'VEOF'
+#!/bin/sh
+[ "$(sed -n 1p "$1")" = "phone" ] && [ "$(sed -n 2p "$1")" = "secret" ]
+VEOF
+chmod +x "$VERIFY"
+
 # --- stock OpenVPN server on the namespace loopback ------------------ #
 echo "[emu-e2e] Starting $("$OPENVPN_BIN" --version | head -1 | awk '{print $1, $2}') --server on :1194 (userns)..."
 "$OPENVPN_BIN" \
@@ -112,6 +120,11 @@ echo "[emu-e2e] Starting $("$OPENVPN_BIN" --version | head -1 | awk '{print $1, 
     --peer-fingerprint "$(sed 's/^SHA256://' "$CERTS_DIR/nodeA.fp")" \
     --tls-crypt "$CERTS_DIR/tc.key" \
     --data-ciphers AES-256-GCM \
+    --auth-user-pass-verify "$VERIFY" via-file \
+    --auth-gen-token 3600 120 \
+    --script-security 3 \
+    --push "route 172.16.88.0 255.255.255.0" \
+    --push "dhcp-option DNS 10.99.0.1" \
     --keepalive 2 20 \
     --disable-dco \
     --verb 3 \
@@ -150,6 +163,11 @@ dev tun0
 remote 10.0.2.2 1194
 peer-fingerprint $(cat "$CERTS_DIR/nodeB.fp")
 keepalive 2 20
+auth-user-pass
+<auth-user-pass>
+phone
+secret
+</auth-user-pass>
 <cert>
 $(cat "$CERTS_DIR/nodeA.crt")
 </cert>
@@ -180,6 +198,11 @@ until "$ADB" logcat -d 2>/dev/null | grep -q "tun established and attached"; do
     sleep 2
 done
 echo "[emu-e2e] App: VpnService established, fd attached to udco."
+"$ADB" logcat -d | grep "tun established" | grep -q "172.16.88.0/24" \
+    || { echo "[emu-e2e] ERROR: pushed route missing from the established device"; exit 1; }
+"$ADB" logcat -d | grep "tun established" | grep -q "dns 10.99.0.1" \
+    || { echo "[emu-e2e] ERROR: pushed DNS missing from the established device"; exit 1; }
+echo "[emu-e2e] Authenticated (user/pass) with pushed route + DNS applied."
 
 # --- data plane through the tunnel ------------------------------------ #
 echo "[emu-e2e] Pinging the client's VPN address ($CLI_VPN) through the tunnel..."

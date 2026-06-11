@@ -226,17 +226,56 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
             REQ_CONSENT -> if (resultCode == RESULT_OK) {
-                pendingConnect?.let { name ->
-                    startForegroundService(
-                        serviceIntent(UvpnVpnService.ACTION_CONNECT)
-                            .putExtra(UvpnVpnService.EXTRA_PROFILE, name)
-                    )
-                }
+                pendingConnect?.let { name -> connectWithCredentials(name) }
                 pendingConnect = null
             }
             REQ_IMPORT -> if (resultCode == RESULT_OK)
                 data?.data?.let { importUri(it) }
         }
+    }
+
+    /** A profile with a bare `auth-user-pass` directive needs credentials
+     *  from the user (not persisted; the server's auth-token covers
+     *  rekeys/reconnects within the session). */
+    private fun connectWithCredentials(name: String) {
+        val config = store.get(name) ?: return
+        // prompt only when the bare directive has no inline credentials
+        val needsCreds = config.lineSequence().any { it.trim() == "auth-user-pass" } &&
+            !config.contains("<auth-user-pass>")
+        if (!needsCreds) {
+            startConnectService(name, null, null)
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 16, 32, 0)
+        }
+        val userEdit = EditText(this).apply { hint = "username" }
+        val passEdit = EditText(this).apply {
+            hint = "password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        box.addView(userEdit); box.addView(passEdit)
+        AlertDialog.Builder(this)
+            .setTitle("Credentials for $name")
+            .setView(box)
+            .setPositiveButton("Connect") { _, _ ->
+                startConnectService(name, userEdit.text.toString(),
+                                    passEdit.text.toString())
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startConnectService(name: String, user: String?, pass: String?) {
+        val i = serviceIntent(UvpnVpnService.ACTION_CONNECT)
+            .putExtra(UvpnVpnService.EXTRA_PROFILE, name)
+        if (user != null && pass != null) {
+            i.putExtra(UvpnVpnService.EXTRA_USERNAME, user)
+            i.putExtra(UvpnVpnService.EXTRA_PASSWORD, pass)
+        }
+        startForegroundService(i)
     }
 
     // --- helpers ---
