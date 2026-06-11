@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: MPL-2.0
+/*
+ * uvpn-android — JNI bridge between UvpnNative (Kotlin) and the uvpn core
+ *
+ * Owns the embedding contract from the native side:
+ *
+ *   start(configPath)  spawn a thread running uvpn_main() in managed-tun
+ *                      mode: userspace-only libdco, deferred tun
+ *                      (dco_userspace_defer_tun()), platform_ops and the
+ *                      log sink wired to Java callbacks
+ *   stop()             uvpn_request_stop() — the loop exits cleanly,
+ *                      sessions send the EXIT notify, callbacks stop
+ *   attachTunFd(fd)    dco_userspace_attach_tun_fd() — called by the
+ *                      service with VpnService.establish().detachFd()
+ *
+ * Callbacks up into UvpnNative (all static methods):
+ *   onLog(line)            every log line (also mirrored to logcat)
+ *   onSocketCreated(fd)    a UDP transport socket was bound — the service
+ *                          MUST VpnService.protect() it
+ *   onAddrAdd(addr, plen)  address for the tun (pushed or static)
+ *   onRouteAdd(dst, plen)  route via the tun (e.g. pushed gateway)
+ *   onStopped()            uvpn_main() returned
+ *
+ * Callbacks fire on the uvpn thread (attached to the JVM for its
+ * lifetime); the Kotlin side is responsible for any marshalling.
+ *
+ * Copyright (C) 2026 Clavenza Srl
+ * Author: Antonio Quartulli <antonio@clavenza.it>
+ */
+
+#include <errno.h>
+#include <jni.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <android/log.h>
+
+#include "libdco.h"
+
+#include "log.h"
+#include "platform.h"
+
+#define LOG_TAG "uvpn"
+
+int uvpn_main(int argc, char **argv);
+void uvpn_request_stop(void);
+
+static JavaVM *g_vm;
+static jclass g_cls; /* net.uvpn.android.UvpnNative (global ref) */
+static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
+	g_on_stopped;
+
+static pthread_t g_thread;
+static int g_running;
+static char *g_config_path;
+
+/* Get a JNIEnv for the current thread, attaching it if needed (the uvpn
+ * thread attaches once at start and detaches at exit).
+ */
+static JNIEnv *jni_env(void)
+{
+	JNIEnv *env = NULL;
+
+	if ((*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK)
+		(*g_vm)->AttachCurrentThread(g_vm, &env, NULL);
+	return env;
+}
+
+/* ------------------------------------------------------------------ */
+/* uvpn -> Java callbacks                                               */
+/* ------------------------------------------------------------------ */
+
+static void cb_log(const char *line, void *user_data)
+{
+	(void)user_data;
+	__android_log_write(ANDROID_LOG_INFO, LOG_TAG, line);
+
+	JNIEnv *env = jni_env();
+	jstring jline = (*env)->NewStringUTF(env, line);
+
+	if (jline) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_log, jline);
+		(*env)->DeleteLocalRef(env, jline);
+	}
+}
+
+static void cb_socket_created(int fd)
+{
+	JNIEnv *env = jni_env();
+
+	(*env)->CallStaticVoidMethod(env, g_cls, g_on_socket, (jint)fd);
+}
+
+static int cb_addr_add(const char *ifname, const char *addr, int prefix)
+{
+	(void)ifname;
+
+	JNIEnv *env = jni_env();
+	jstring jaddr = (*env)->NewStringUTF(env, addr);
+
+	if (jaddr) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_addr_add, jaddr,
+					     (jint)prefix);
+		(*env)->DeleteLocalRef(env, jaddr);
+	}
+	return 0;
+}
+
+static int cb_route_add(const char *ifname, const char *dst, int prefix,
+			const char *src)
+{
+	(void)ifname;
+	(void)src; /* Android routes carry no source hint */
+
+	JNIEnv *env = jni_env();
+	jstring jdst = (*env)->NewStringUTF(env, dst);
+
+	if (jdst) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_route_add, jdst,
+					     (jint)prefix);
+		(*env)->DeleteLocalRef(env, jdst);
+	}
+	return 0;
+}
+
+/* The device is recreated per connection (establish()); removals are
+ * implicit in closing the fd, so del/link-up events need no Java side.
+ */
+static int cb_addr_del(const char *ifname, const char *addr, int prefix)
+{
+	(void)ifname;
+	(void)addr;
+	(void)prefix;
+	return 0;
+}
+
+static int cb_route_del(const char *ifname, const char *dst, int prefix)
+{
+	(void)ifname;
+	(void)dst;
+	(void)prefix;
+	return 0;
+}
+
+static int cb_link_up(const char *ifname)
+{
+	(void)ifname;
+	return 0;
+}
+
+static const struct platform_ops jni_ops = {
+	.link_up = cb_link_up,
+	.addr_add = cb_addr_add,
+	.addr_del = cb_addr_del,
+	.route_add = cb_route_add,
+	.route_del = cb_route_del,
+	.socket_created = cb_socket_created,
+};
+
+/* ------------------------------------------------------------------ */
+/* The uvpn thread                                                      */
+/* ------------------------------------------------------------------ */
+
+static void *uvpn_thread(void *arg)
+{
+	(void)arg;
+
+	char *argv[] = { "uvpn", "--config", g_config_path, NULL };
+
+	jni_env(); /* attach for the callbacks' lifetime */
+	uvpn_main(3, argv);
+
+	JNIEnv *env = jni_env();
+
+	(*env)->CallStaticVoidMethod(env, g_cls, g_on_stopped);
+	(*g_vm)->DetachCurrentThread(g_vm);
+
+	free(g_config_path);
+	g_config_path = NULL;
+	g_running = 0;
+	return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Java -> native entry points                                          */
+/* ------------------------------------------------------------------ */
+
+JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_start(
+	JNIEnv *env, jclass cls, jstring config_path)
+{
+	(void)cls;
+
+	if (g_running)
+		return -EBUSY;
+
+	const char *path = (*env)->GetStringUTFChars(env, config_path, NULL);
+
+	if (!path)
+		return -EINVAL;
+	g_config_path = strdup(path);
+	(*env)->ReleaseStringUTFChars(env, config_path, path);
+
+	/* Managed-tun embedding: userspace data plane, tun fd arrives later
+	 * via attachTunFd(), system config becomes Java callbacks.
+	 */
+	platform_set_ops(&jni_ops);
+	log_set_sink(cb_log, NULL);
+	setenv("LIBDCO_BACKEND", "userspace", 1);
+	dco_userspace_defer_tun();
+
+	g_running = 1;
+	if (pthread_create(&g_thread, NULL, uvpn_thread, NULL) != 0) {
+		g_running = 0;
+		free(g_config_path);
+		g_config_path = NULL;
+		return -errno;
+	}
+	pthread_detach(g_thread);
+	return 0;
+}
+
+JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_stop(JNIEnv *env,
+							     jclass cls)
+{
+	(void)env;
+	(void)cls;
+	uvpn_request_stop();
+}
+
+JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_attachTunFd(
+	JNIEnv *env, jclass cls, jint fd)
+{
+	(void)env;
+	(void)cls;
+	return dco_userspace_attach_tun_fd(fd);
+}
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
+{
+	(void)reserved;
+
+	JNIEnv *env = NULL;
+
+	g_vm = vm;
+	if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK)
+		return JNI_ERR;
+
+	jclass cls = (*env)->FindClass(env, "net/uvpn/android/UvpnNative");
+
+	if (!cls)
+		return JNI_ERR;
+	g_cls = (*env)->NewGlobalRef(env, cls);
+
+	g_on_log = (*env)->GetStaticMethodID(env, g_cls, "onLog",
+					     "(Ljava/lang/String;)V");
+	g_on_socket = (*env)->GetStaticMethodID(env, g_cls, "onSocketCreated",
+						"(I)V");
+	g_on_addr_add = (*env)->GetStaticMethodID(env, g_cls, "onAddrAdd",
+						  "(Ljava/lang/String;I)V");
+	g_on_route_add = (*env)->GetStaticMethodID(env, g_cls, "onRouteAdd",
+						   "(Ljava/lang/String;I)V");
+	g_on_stopped = (*env)->GetStaticMethodID(env, g_cls, "onStopped",
+						 "()V");
+	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||
+	    !g_on_stopped)
+		return JNI_ERR;
+
+	return JNI_VERSION_1_6;
+}

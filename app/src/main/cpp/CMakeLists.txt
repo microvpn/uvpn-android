@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# libuvpn.so for Android: the uvpn core + libdco's userspace data plane
+# (udco) + the JNI bridge, linked against static OpenSSL.
+#
+# Sources come from the sibling checkouts of uvpn and libdco (override
+# with -DUVPN_ROOT=... / -DLIBDCO_ROOT=...); OpenSSL comes from
+# uvpn-android/prebuilt/<abi>/ (scripts/build-openssl-android.sh).
+
+cmake_minimum_required(VERSION 3.22)
+project(uvpn-android C)
+
+get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+set(UVPN_ROOT   "${REPO_ROOT}/../uvpn"   CACHE PATH "uvpn checkout")
+set(LIBDCO_ROOT "${REPO_ROOT}/../libdco" CACHE PATH "libdco checkout")
+set(OPENSSL_DIR "${REPO_ROOT}/prebuilt/${ANDROID_ABI}")
+
+if(NOT EXISTS "${UVPN_ROOT}/src/main.c")
+    message(FATAL_ERROR "uvpn sources not found at ${UVPN_ROOT}")
+endif()
+if(NOT EXISTS "${OPENSSL_DIR}/lib/libcrypto.a")
+    message(FATAL_ERROR "OpenSSL for ${ANDROID_ABI} not found — run scripts/build-openssl-android.sh")
+endif()
+
+# version.h (meson's vcs_tag() equivalent)
+execute_process(
+    COMMAND git -C "${UVPN_ROOT}" describe --always --dirty
+    OUTPUT_VARIABLE UVPN_GIT_ID OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+if(NOT UVPN_GIT_ID)
+    set(UVPN_GIT_ID "unknown")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gen/version.h"
+     "#define UVPN_GIT \"${UVPN_GIT_ID}\"\n")
+
+add_library(uvpn SHARED
+    jni_bridge.c
+    ${LIBDCO_ROOT}/src/udco.c
+    ${LIBDCO_ROOT}/src/dco_userspace_only.c
+    ${UVPN_ROOT}/src/main.c
+    ${UVPN_ROOT}/src/config.c
+    ${UVPN_ROOT}/src/platform.c
+    ${UVPN_ROOT}/src/reliable.c
+    ${UVPN_ROOT}/src/tls_wrap.c
+    ${UVPN_ROOT}/src/crypto.c
+    ${UVPN_ROOT}/src/session.c
+    ${UVPN_ROOT}/src/log.c)
+
+target_include_directories(uvpn PRIVATE
+    ${UVPN_ROOT}/src
+    ${LIBDCO_ROOT}/include
+    ${LIBDCO_ROOT}/src
+    ${OPENSSL_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}/gen)
+
+target_compile_definitions(uvpn PRIVATE
+    LIBDCO_USERSPACE_ONLY      # no kernel/netlink backend on Android
+    UVPN_NO_MAIN               # entry point is uvpn_main() via JNI
+    UVPN_VERSION="0.1.0")
+
+target_compile_options(uvpn PRIVATE -Wall -Wextra)
+
+target_link_libraries(uvpn
+    ${OPENSSL_DIR}/lib/libssl.a
+    ${OPENSSL_DIR}/lib/libcrypto.a
+    log)

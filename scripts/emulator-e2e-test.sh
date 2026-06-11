@@ -1,0 +1,202 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+# emulator-e2e-test.sh — uvpn-android end-to-end test, fully unprivileged
+#
+# Runs the Android emulator AND a stock OpenVPN --server inside one
+# root-mapped user namespace: the emulator's usermode (slirp) networking
+# maps 10.0.2.2 to this namespace's loopback, where the server listens —
+# so the server gets a real tun (namespace-local CAP_NET_ADMIN), the app
+# in the guest does a real VpnService flow, and no actual root is needed
+# anywhere.
+#
+# Flow: boot emulator -> install APK -> pre-grant the VPN consent
+# (ACTIVATE_VPN appop) -> launch the app with an inline profile (base64
+# extra) -> wait for the handshake in the server log -> ping the client's
+# pushed VPN address from the server THROUGH the tunnel -> check the app
+# log (logcat) for the managed-tun milestones.
+#
+# Requires: SDK + NDK + emulator + android-35/google_apis/x86_64 image,
+# /dev/kvm access, a stock OpenVPN >= 2.7.0 (test/lib-openvpn.sh rules),
+# uvpn's test certs, and the built app-debug.apk.
+#
+# Usage:  bash scripts/emulator-e2e-test.sh
+
+set -euo pipefail
+
+if [ -z "${UVPN_TEST_UNSHARED:-}" ]; then
+    unshare -r -m -n true 2>/dev/null \
+        || { echo "[emu-e2e] ERROR: cannot create user namespaces"; exit 1; }
+    # Create the AVD here, BEFORE losing network: avdmanager insists on
+    # fetching repository metadata, which fails inside the namespace.
+    export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
+    export ANDROID_AVD_HOME=/tmp/uvpn-avd-home
+    SDK_PRE="${ANDROID_HOME:-$HOME/Android/Sdk}"
+    mkdir -p "$ANDROID_AVD_HOME"
+    if [ ! -d "$ANDROID_AVD_HOME/uvpntest.avd" ]; then
+        echo "[emu-e2e] Creating AVD..."
+        echo no | "$SDK_PRE/cmdline-tools/latest/bin/avdmanager" create avd \
+            -n uvpntest -k "system-images;android-35;google_apis;x86_64" \
+            --force >/dev/null
+    fi
+    export UVPN_TEST_UNSHARED=1
+    exec unshare -r -m -n bash "$0" "$@"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$SCRIPT_DIR/.."
+SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+ADB="$SDK/platform-tools/adb"
+EMULATOR="$SDK/emulator/emulator"
+APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
+CERTS_DIR="${CERTS_DIR:-$ROOT/../uvpn/test/certs}"
+
+source "$ROOT/../uvpn/test/lib-openvpn.sh"
+OPENVPN_BIN="$(openvpn_pick "${OPENVPN_BIN:-}" || true)"
+
+VPN_NET=10.99.0.0
+VPN_MASK=255.255.255.0
+SRV_VPN=10.99.0.1
+CLI_VPN=10.99.0.2          # first pool client
+BOOT_TIMEOUT=300
+CONNECT_TIMEOUT=60
+
+export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
+export ANDROID_AVD_HOME=/tmp/uvpn-avd-home
+SRV_LOG="/tmp/uvpn-emu-srv-$$.log"
+EMU_LOG="/tmp/uvpn-emu-$$.log"
+CONF="/tmp/uvpn-emu-profile-$$.ovpn"
+SRV_PID=""; EMU_PID=""
+
+cleanup() {
+    local rc=$?
+    "$ADB" emu kill >/dev/null 2>&1 || true
+    sleep 2
+    [ -n "$EMU_PID" ] && kill "$EMU_PID" 2>/dev/null || true
+    [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null || true
+    "$ADB" kill-server >/dev/null 2>&1 || true
+    if [ $rc -eq 0 ]; then
+        echo "[emu-e2e] ✓ PASSED"
+    else
+        echo "[emu-e2e] ✗ FAILED (exit code $rc)"
+        echo; echo "=== server log (tail) ==="; tail -30 "$SRV_LOG" 2>/dev/null || true
+        echo; echo "=== app logcat (uvpn) ==="
+        timeout 10 "$ADB" logcat -d 2>/dev/null | grep -iE "uvpn|UvpnService" | tail -40 || true
+        echo; echo "=== emulator log (tail) ==="; tail -10 "$EMU_LOG" 2>/dev/null || true
+    fi
+    rm -f "$SRV_LOG" "$EMU_LOG" "$CONF"
+    exit $rc
+}
+trap cleanup EXIT
+
+# --- prereqs --------------------------------------------------------- #
+[ -f "$APK" ] || { echo "[emu-e2e] ERROR: $APK missing (gradle assembleDebug)"; exit 1; }
+[ -x "$EMULATOR" ] || { echo "[emu-e2e] ERROR: emulator not installed"; exit 1; }
+[ -n "$OPENVPN_BIN" ] || { echo "[emu-e2e] ERROR: no stock OpenVPN >= 2.7.0"; exit 1; }
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "[emu-e2e] ERROR: /dev/kvm not usable"; exit 1; }
+[ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
+
+mount -t tmpfs tmpfs /run 2>/dev/null || true
+ip link set lo up
+
+# --- stock OpenVPN server on the namespace loopback ------------------ #
+echo "[emu-e2e] Starting $("$OPENVPN_BIN" --version | head -1 | awk '{print $1, $2}') --server on :1194 (userns)..."
+"$OPENVPN_BIN" \
+    --dev tun0 --dev-type tun \
+    --proto udp --lport 1194 \
+    --server "$VPN_NET" "$VPN_MASK" \
+    --topology subnet \
+    --dh none \
+    --cert "$CERTS_DIR/nodeB.crt" \
+    --key  "$CERTS_DIR/nodeB.key" \
+    --peer-fingerprint "$(sed 's/^SHA256://' "$CERTS_DIR/nodeA.fp")" \
+    --tls-crypt "$CERTS_DIR/tc.key" \
+    --data-ciphers AES-256-GCM \
+    --keepalive 2 20 \
+    --disable-dco \
+    --verb 3 \
+    >>"$SRV_LOG" 2>&1 &
+SRV_PID=$!
+
+# --- AVD + emulator --------------------------------------------------- #
+echo "[emu-e2e] Booting emulator (headless, KVM)..."
+"$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
+    -gpu swiftshader_indirect -no-snapshot -wipe-data \
+    >"$EMU_LOG" 2>&1 &
+EMU_PID=$!
+
+"$ADB" start-server >/dev/null 2>&1
+deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
+until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[emu-e2e] ERROR: boot timeout"; exit 1; }
+    kill -0 "$EMU_PID" 2>/dev/null || { echo "[emu-e2e] ERROR: emulator died"; exit 1; }
+    sleep 5
+done
+echo "[emu-e2e] Emulator booted."
+
+# --- install + consent ------------------------------------------------ #
+echo "[emu-e2e] Installing APK..."
+"$ADB" install -r "$APK" >/dev/null
+"$ADB" shell appops set net.uvpn.android ACTIVATE_VPN allow
+"$ADB" logcat -c || true
+
+# --- profile (stock .ovpn shape, inline credentials) ------------------ #
+cat > "$CONF" <<EOF
+client
+dev tun0
+remote 10.0.2.2 1194
+peer-fingerprint $(cat "$CERTS_DIR/nodeB.fp")
+keepalive 2 20
+<cert>
+$(cat "$CERTS_DIR/nodeA.crt")
+</cert>
+<key>
+$(cat "$CERTS_DIR/nodeA.key")
+</key>
+<tls-crypt>
+$(cat "$CERTS_DIR/tc.key")
+</tls-crypt>
+EOF
+
+echo "[emu-e2e] Launching app with the profile..."
+"$ADB" shell am start -n net.uvpn.android/.MainActivity \
+    --es config_b64 "$(base64 -w0 "$CONF")" >/dev/null
+
+# --- wait for the tunnel ---------------------------------------------- #
+echo "[emu-e2e] Waiting for handshake + establish (up to ${CONNECT_TIMEOUT}s)..."
+deadline=$(( $(date +%s) + CONNECT_TIMEOUT ))
+while ! grep -q "Peer Connection Initiated" "$SRV_LOG" 2>/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[emu-e2e] ERROR: no handshake"; exit 1; }
+    sleep 2
+done
+echo "[emu-e2e] Server: control channel up."
+
+deadline=$(( $(date +%s) + CONNECT_TIMEOUT ))
+until "$ADB" logcat -d 2>/dev/null | grep -q "tun established and attached"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[emu-e2e] ERROR: app never established the tun"; exit 1; }
+    sleep 2
+done
+echo "[emu-e2e] App: VpnService established, fd attached to udco."
+
+# --- data plane through the tunnel ------------------------------------ #
+echo "[emu-e2e] Pinging the client's VPN address ($CLI_VPN) through the tunnel..."
+ok=0
+for _ in $(seq 1 10); do
+    ping -c2 -W2 -i0.3 "$CLI_VPN" >/dev/null 2>&1 && { ok=1; break; }
+    sleep 1
+done
+[ "$ok" = 1 ] || { echo "[emu-e2e] ERROR: ping server -> app failed"; exit 1; }
+echo "[emu-e2e] Data plane OK (server -> Android guest through the tunnel)."
+
+# guest -> server direction
+"$ADB" shell "ping -c3 -W2 $SRV_VPN" >/dev/null 2>&1 \
+    || { echo "[emu-e2e] ERROR: ping app -> server failed"; exit 1; }
+echo "[emu-e2e] Data plane OK (Android guest -> server)."
+
+# --- clean disconnect -------------------------------------------------- #
+"$ADB" shell am start-foreground-service \
+    -n net.uvpn.android/.UvpnVpnService -a net.uvpn.android.DISCONNECT \
+    >/dev/null 2>&1 || true
+sleep 3
+"$ADB" logcat -d 2>/dev/null | grep -q "engine stopped" \
+    && echo "[emu-e2e] Clean disconnect confirmed." \
+    || echo "[emu-e2e] (disconnect not confirmed via logcat — non-fatal)"
