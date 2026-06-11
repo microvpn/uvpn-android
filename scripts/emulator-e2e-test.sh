@@ -69,20 +69,21 @@ SRV_PID=""; EMU_PID=""
 
 cleanup() {
     local rc=$?
+
+    # diagnostics FIRST — the emulator must still be alive for logcat
+    if [ $rc -ne 0 ]; then
+        echo "[emu-e2e] ✗ FAILED (exit code $rc)"
+        echo; echo "=== app logcat (uvpn) ==="
+        timeout 10 "$ADB" logcat -d 2>/dev/null | grep -iE "uvpn|AndroidRuntime|FATAL" | tail -40 || true
+        echo; echo "=== server log (tail) ==="; tail -30 "$SRV_LOG" 2>/dev/null || true
+        echo; echo "=== emulator log (tail) ==="; tail -10 "$EMU_LOG" 2>/dev/null || true
+    fi
     "$ADB" emu kill >/dev/null 2>&1 || true
     sleep 2
     [ -n "$EMU_PID" ] && kill "$EMU_PID" 2>/dev/null || true
     [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null || true
     "$ADB" kill-server >/dev/null 2>&1 || true
-    if [ $rc -eq 0 ]; then
-        echo "[emu-e2e] ✓ PASSED"
-    else
-        echo "[emu-e2e] ✗ FAILED (exit code $rc)"
-        echo; echo "=== server log (tail) ==="; tail -30 "$SRV_LOG" 2>/dev/null || true
-        echo; echo "=== app logcat (uvpn) ==="
-        timeout 10 "$ADB" logcat -d 2>/dev/null | grep -iE "uvpn|UvpnService" | tail -40 || true
-        echo; echo "=== emulator log (tail) ==="; tail -10 "$EMU_LOG" 2>/dev/null || true
-    fi
+    [ $rc -eq 0 ] && echo "[emu-e2e] ✓ PASSED"
     rm -f "$SRV_LOG" "$EMU_LOG" "$CONF"
     exit $rc
 }
@@ -137,6 +138,9 @@ echo "[emu-e2e] Emulator booted."
 echo "[emu-e2e] Installing APK..."
 "$ADB" install -r "$APK" >/dev/null
 "$ADB" shell appops set net.uvpn.android ACTIVATE_VPN allow
+# the headless display sleeps; activity lifecycles behave only when awake
+"$ADB" shell input keyevent KEYCODE_WAKEUP || true
+"$ADB" shell wm dismiss-keyguard || true
 "$ADB" logcat -c || true
 
 # --- profile (stock .ovpn shape, inline credentials) ------------------ #
@@ -193,10 +197,18 @@ echo "[emu-e2e] Data plane OK (server -> Android guest through the tunnel)."
 echo "[emu-e2e] Data plane OK (Android guest -> server)."
 
 # --- clean disconnect -------------------------------------------------- #
-"$ADB" shell am start-foreground-service \
-    -n net.uvpn.android/.UvpnVpnService -a net.uvpn.android.DISCONNECT \
-    >/dev/null 2>&1 || true
-sleep 3
-"$ADB" logcat -d 2>/dev/null | grep -q "engine stopped" \
-    && echo "[emu-e2e] Clean disconnect confirmed." \
-    || echo "[emu-e2e] (disconnect not confirmed via logcat — non-fatal)"
+echo
+echo "[emu-e2e] --- Clean disconnect (via ControlReceiver) ---"
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.DISCONNECT >/dev/null
+ok=0
+for _ in $(seq 1 20); do
+    "$ADB" logcat -d 2>/dev/null | grep -q "engine stopped" && { ok=1; break; }
+    sleep 1
+done
+[ "$ok" = 1 ] || { echo "[emu-e2e] ERROR: engine did not stop on disconnect"; exit 1; }
+echo "[emu-e2e] Engine stopped cleanly."
+# the EXIT notify must reach the server (control-channel cc-exit)
+grep -qiE "CC-EEN|exit message received" "$SRV_LOG" \
+    || { echo "[emu-e2e] ERROR: server did not receive the EXIT notify"; exit 1; }
+echo "[emu-e2e] Server received the EXIT notify."
