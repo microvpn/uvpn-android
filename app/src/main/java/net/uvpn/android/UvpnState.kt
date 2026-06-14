@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MPL-2.0
+package net.uvpn.android
+
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
+import java.util.Locale
+
+/**
+ * Process-wide, observable connection state.  The service writes it (from
+ * any thread, via postValue); the UI fragments observe it lifecycle-aware.
+ * Decouples the UI from the service's lifetime — the data survives a tab
+ * switch or a brief activity teardown.
+ */
+object UvpnState {
+
+    data class Stats(
+        val rxBytes: Long,
+        val txBytes: Long,
+        val rxPkts: Long,
+        val txPkts: Long,
+        val rxRate: Long, // bytes/s since the previous sample
+        val txRate: Long,
+    )
+
+    data class ConnInfo(
+        val addresses: List<String>,
+        val routes: List<String>,
+        val dns: List<String>,
+        val remote: String?,
+        val connectedSinceMs: Long,
+    )
+
+    val state = MutableLiveData(UvpnVpnService.State.DISCONNECTED)
+    val stateDetail = MutableLiveData("")
+    val stats = MutableLiveData<Stats?>(null)
+    val info = MutableLiveData<ConnInfo?>(null)
+    val selectedProfile = MutableLiveData<String?>(null)
+
+    // Log: a bounded buffer exposed as one growing string so a freshly
+    // opened Log tab shows recent history, not just lines since it opened.
+    private const val LOG_CAP = 64 * 1024
+    private val logBuf = StringBuilder()
+    private val _log = MutableLiveData("")
+    val log: LiveData<String> get() = _log
+
+    fun appendLog(line: String) {
+        synchronized(logBuf) {
+            logBuf.append(line)
+            if (!line.endsWith("\n")) logBuf.append('\n')
+            if (logBuf.length > LOG_CAP)
+                logBuf.delete(0, logBuf.length - LOG_CAP)
+            _log.postValue(logBuf.toString())
+        }
+    }
+
+    fun clearLog() {
+        synchronized(logBuf) {
+            logBuf.setLength(0)
+            _log.postValue("")
+        }
+    }
+
+    fun setState(s: UvpnVpnService.State, detail: String) {
+        state.postValue(s)
+        stateDetail.postValue(detail)
+        if (s == UvpnVpnService.State.DISCONNECTED) {
+            stats.postValue(null)
+            info.postValue(null)
+        }
+    }
+}
+
+/** Human-readable byte count, e.g. 1.5 MB. */
+fun formatBytes(b: Long): String {
+    if (b < 1024) return "$b B"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var v = b.toDouble() / 1024
+    var i = 0
+    while (v >= 1024 && i < units.size - 1) { v /= 1024; i++ }
+    return String.format(Locale.US, "%.1f %s", v, units[i])
+}
+
+fun formatRate(bytesPerSec: Long): String = "${formatBytes(bytesPerSec)}/s"

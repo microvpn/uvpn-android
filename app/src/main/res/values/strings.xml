@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<resources>
+    <string name="app_name">uvpn</string>
+    <string name="tab_connection">Connection</string>
+    <string name="tab_profiles">Profiles</string>
+    <string name="tab_log">Log</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+</resources>

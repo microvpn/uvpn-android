@@ -204,6 +204,17 @@ echo "[emu-e2e] App: VpnService established, fd attached to udco."
     || { echo "[emu-e2e] ERROR: pushed DNS missing from the established device"; exit 1; }
 echo "[emu-e2e] Authenticated (user/pass) with pushed route + DNS applied."
 
+# the service surfaces traffic counters once data flows
+echo "[emu-e2e] Waiting for traffic counters..."
+sdl=$(( $(date +%s) + 20 ))
+until "$ADB" logcat -d 2>/dev/null | grep -q "traffic flowing"; do
+    [ "$(date +%s)" -lt "$sdl" ] || { echo "[emu-e2e] ERROR: no traffic counters reported"; exit 1; }
+    # generate some traffic for the counters
+    "$ADB" shell "ping -c2 -W2 $SRV_VPN" >/dev/null 2>&1 || true
+    sleep 2
+done
+echo "[emu-e2e] Traffic counters reported by the app."
+
 # --- data plane through the tunnel ------------------------------------ #
 echo "[emu-e2e] Pinging the client's VPN address ($CLI_VPN) through the tunnel..."
 ok=0

@@ -14,6 +14,7 @@ import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 
@@ -23,21 +24,17 @@ import java.io.File
  *
  *  - the native engine starts in managed-tun mode without a tun fd
  *  - every transport socket it binds is protect()ed (onSocketCreated)
- *  - the interface configuration arrives as onAddrAdd (possibly both an
- *    IPv4 and an IPv6 address) followed by onRouteAdd; the first route
- *    completes the picture: Builder -> establish() -> the detached fd is
- *    attached to the RUNNING engine (the data plane starts then)
- *  - disconnect = ask the engine to exit cleanly; the peer receives the
- *    OpenVPN EXIT notify
+ *  - address(es), routes and DNS arrive as callbacks; the one-shot
+ *    onConfigured signals everything is known: Builder -> establish() ->
+ *    the detached fd is attached to the RUNNING engine
+ *  - disconnect = ask the engine to exit cleanly (the peer gets the
+ *    OpenVPN EXIT notify)
  *
- * On top of that, the M2 service behaviour:
- *
- *  - connection state surfaced via [stateSink] (and the notification)
- *  - reconnect on network change: a NOT_VPN default-network callback
- *    bounces the engine when the underlying network changes — sessions
- *    resume via a fresh handshake instead of waiting out the keepalive
- *  - always-on VPN: a system start (null intent / SERVICE_INTERFACE)
- *    connects the last-used profile
+ * All UI-facing state (connection state, traffic counters, connection
+ * info, log) is published through [UvpnState]; the service holds only the
+ * authoritative copy it needs for its own logic.  Also: reconnect on
+ * network change, and always-on VPN (a system start connects the last
+ * profile).
  */
 class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
@@ -53,11 +50,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         private const val TAG = "UvpnService"
         private const val CHANNEL = "uvpn"
         private const val MTU = 1416 // mirrors the native data plane
-
-        @Volatile var logSink: ((String) -> Unit)? = null
-        @Volatile var stateSink: ((State, String) -> Unit)? = null
-        @Volatile var state = State.DISCONNECTED
-            private set
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -71,6 +63,18 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private var userStopped = false
     private var restartPending = false
 
+    private var currentState = State.DISCONNECTED
+    private var remote: String? = null
+    private var connectedSinceMs = 0L
+    private var trafficSeen = false
+    private var currentConfig: String? = null // config the running engine uses
+    private var pendingConfig: String? = null  // config to (re)start on next stop
+
+    // stats: convert the engine's cumulative counters into rates
+    private var lastRxBytes = 0L
+    private var lastTxBytes = 0L
+    private var lastStatsAt = 0L
+
     private var pendingCredentials: Pair<String, String>? = null
     private var connectivity: ConnectivityManager? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -82,7 +86,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     override fun onCreate() {
         super.onCreate()
-        // Registered exactly once, while no engine runs: a synchronous
+        // Registered once, while no engine runs: a synchronous
         // ConnectivityManager call made WHILE the engine thread is inside
         // protect()/establish() can deadlock against the system's VPN
         // bring-up (main thread stuck in binder, observed as ANR).
@@ -105,7 +109,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                profile?.let { store.lastUsed = it }
+                profile?.let {
+                    store.lastUsed = it
+                    UvpnState.selectedProfile.postValue(it)
+                }
                 val user = intent.getStringExtra(EXTRA_USERNAME)
                 val pass = intent.getStringExtra(EXTRA_PASSWORD)
                 pendingCredentials =
@@ -115,8 +122,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 return START_STICKY
             }
             else -> {
-                // System start: always-on VPN (or service restart).  Use
-                // the last profile; nothing to do without one.
+                // System start: always-on VPN (or service restart).
                 val store = ProfileStore(this)
                 val config = store.lastUsed?.let { store.get(it) }
                 if (config == null) {
@@ -131,7 +137,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     }
 
     override fun onRevoke() {
-        // another VPN took over, or the user disabled us in settings
         log("uvpn: VPN permission revoked")
         disconnect()
     }
@@ -148,28 +153,51 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private fun connect(config: String) {
         userStopped = false
-        restartPending = false
-        startEngine(config)
+        if (engineRunning) {
+            // Already connected (e.g. a re-tap, or switching profiles):
+            // restart cleanly instead of starting a second engine — a
+            // second UvpnNative.start() would fail (EBUSY) and tear the
+            // working tunnel down.
+            pendingConfig = config
+            restartPending = true
+            setState(State.RECONNECTING, "switching profile")
+            UvpnNative.stop()
+        } else {
+            startEngine(config)
+        }
+    }
+
+    /** First `remote HOST [PORT]` directive, for the info card. */
+    private fun parseRemote(config: String): String? {
+        for (raw in config.lineSequence()) {
+            val l = raw.trim()
+            if (l.startsWith("remote ")) {
+                val parts = l.split(Regex("\\s+"))
+                if (parts.size >= 2)
+                    return parts[1] + (if (parts.size >= 3) ":${parts[2]}" else "")
+            }
+        }
+        return null
     }
 
     private fun startEngine(config: String) {
-        addrs.clear()
-        routes.clear()
-        dnsServers.clear()
+        currentConfig = config
+        remote = parseRemote(config)
+        addrs.clear(); routes.clear(); dnsServers.clear()
         redirectGateway = false
         established = false
+        trafficSeen = false
+        lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
         UvpnNative.listener = this
         setState(State.CONNECTING, "handshaking")
 
         val confFile = File(filesDir, "uvpn.conf")
-        // the engine needs a device name for its bookkeeping even though
-        // the actual device is ours (VpnService) — default one in if the
-        // profile has no dev directive
+        // the engine needs a device name even though the actual device is
+        // ours (VpnService) — default one in if the profile has none
         val hasDev = config.lineSequence()
             .any { it.trim().let { l -> l == "dev" || l.startsWith("dev ") } }
         var text = if (hasDev) config else "dev tun0\n$config"
-        // a bare auth-user-pass directive + credentials from the UI: turn
-        // them into the inline block the engine understands
+        // bare auth-user-pass + credentials from the UI -> inline block
         pendingCredentials?.let { (user, pass) ->
             if (text.lineSequence().any { it.trim() == "auth-user-pass" })
                 text += "\n<auth-user-pass>\n$user\n$pass\n</auth-user-pass>\n"
@@ -197,11 +225,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
     }
 
-    /** Bounce the engine (network change): full clean stop — the peer
-     *  gets the EXIT notify — then a fresh start on the new network. */
+    /** Bounce the engine (network change): clean stop (peer gets EXIT),
+     *  then a fresh start on the new network. */
     private fun restartEngine(reason: String) {
         if (!engineRunning || restartPending) return
         log("uvpn: $reason — reconnecting")
+        pendingConfig = currentConfig // same profile, fresh handshake
         restartPending = true
         setState(State.RECONNECTING, reason)
         UvpnNative.stop()
@@ -216,9 +245,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
         if (restartPending && !userStopped) {
             restartPending = false
+            val cfg = pendingConfig ?: currentConfig
+            pendingConfig = null
             handler.postDelayed({
-                if (!userStopped)
-                    startEngine(File(filesDir, "uvpn.conf").readText())
+                if (!userStopped && cfg != null) startEngine(cfg)
             }, 1000)
             return
         }
@@ -260,8 +290,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     }
 
     override fun onConfigured() {
-        // One-shot from the engine: address(es), routes, DNS are all
-        // reported — everything a Builder needs is known.
+        // One-shot from the engine: everything a Builder needs is known.
         if (established) return
         val addrSnap = synchronized(addrs) { addrs.toList() }
         val routeSnap = synchronized(routes) { routes.toList() }
@@ -272,12 +301,18 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
         val builder = Builder().setSession("uvpn").setMtu(MTU)
         addrSnap.forEach { (a, plen) -> builder.addAddress(a, plen) }
+        val routeLabels = mutableListOf<String>()
         if (redirectGateway) {
             builder.addRoute("0.0.0.0", 0)
-            if (addrSnap.any { it.first.contains(":") })
+            routeLabels.add("0.0.0.0/0")
+            if (addrSnap.any { it.first.contains(":") }) {
                 builder.addRoute("::", 0)
+                routeLabels.add("::/0")
+            }
         }
-        routeSnap.forEach { (d, plen) -> builder.addRoute(d, plen) }
+        routeSnap.forEach { (d, plen) ->
+            builder.addRoute(d, plen); routeLabels.add("$d/$plen")
+        }
         dnsSnap.forEach { builder.addDnsServer(it) }
         underlyingNetwork?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         try {
@@ -289,17 +324,42 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             val rc = UvpnNative.attachTunFd(pfd.detachFd())
             if (rc == 0) {
                 established = true
-                val al = addrSnap.joinToString(" ") { "${it.first}/${it.second}" }
-                val rl = (if (redirectGateway) listOf("default") else emptyList()) +
-                    routeSnap.map { "${it.first}/${it.second}" }
-                log("uvpn: tun established and attached ($al, routes ${rl.joinToString(" ")}" +
+                connectedSinceMs = System.currentTimeMillis()
+                val al = addrSnap.map { "${it.first}/${it.second}" }
+                log("uvpn: tun established and attached (${al.joinToString(" ")}" +
+                    ", routes ${routeLabels.joinToString(" ")}" +
                     (if (dnsSnap.isNotEmpty()) ", dns ${dnsSnap.joinToString(" ")}" else "") + ")")
-                setState(State.CONNECTED, al)
+                UvpnState.info.postValue(
+                    UvpnState.ConnInfo(al, routeLabels, dnsSnap, remote, connectedSinceMs)
+                )
+                setState(State.CONNECTED, al.joinToString(" "))
             } else {
                 log("uvpn: attachTunFd failed: $rc")
             }
         } catch (e: Exception) {
             log("uvpn: establish failed: $e")
+        }
+    }
+
+    override fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long) {
+        val nowMs = SystemClock.elapsedRealtime()
+        var rxRate = 0L
+        var txRate = 0L
+        if (lastStatsAt != 0L) {
+            val dtMs = nowMs - lastStatsAt
+            if (dtMs > 0) {
+                rxRate = (rxBytes - lastRxBytes) * 1000 / dtMs
+                txRate = (txBytes - lastTxBytes) * 1000 / dtMs
+            }
+        }
+        lastRxBytes = rxBytes; lastTxBytes = txBytes; lastStatsAt = nowMs
+        UvpnState.stats.postValue(
+            UvpnState.Stats(rxBytes, txBytes, rxPkts, txPkts,
+                            rxRate.coerceAtLeast(0), txRate.coerceAtLeast(0))
+        )
+        if (!trafficSeen && (rxBytes > 0 || txBytes > 0)) {
+            trafficSeen = true
+            log("uvpn: traffic flowing rx=$rxBytes tx=$txBytes")
         }
     }
 
@@ -319,18 +379,15 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 val prev = underlyingNetwork
                 underlyingNetwork = network
                 if (!engineRunning || network == prev) return
-                if (state == State.CONNECTED && prev != null) {
+                if (currentState == State.CONNECTED && prev != null) {
                     handler.post { restartEngine("network changed") }
-                } else if (state == State.CONNECTING && prev == null) {
-                    // Possibly the engine's sockets were created (and
-                    // protected) before any usable network existed — then
-                    // they are bound to nothing and every send fails.  But
-                    // this branch also fires for the callback's initial
-                    // (sticky) report moments after a normal start, so
-                    // give the in-flight handshake a moment: restart only
-                    // if still not connected.
+                } else if (currentState == State.CONNECTING && prev == null) {
+                    // The sockets may have been created before any usable
+                    // network existed (bound to nothing).  But this also
+                    // fires for the initial sticky report after a normal
+                    // start, so only restart if still not connected.
                     handler.postDelayed({
-                        if (state == State.CONNECTING && engineRunning)
+                        if (currentState == State.CONNECTING && engineRunning)
                             restartEngine("network became available")
                     }, 3000)
                 }
@@ -354,8 +411,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     // ------------------------------------------------------------------
 
     private fun setState(s: State, detail: String) {
-        state = s
-        stateSink?.invoke(s, detail)
+        currentState = s
+        UvpnState.setState(s, detail)
         if (s != State.DISCONNECTED) {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(1, buildNotification(
@@ -369,7 +426,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private fun log(line: String) {
         Log.i(TAG, line)
-        logSink?.invoke(line)
+        UvpnState.appendLog(line)
     }
 
     private fun buildNotification(text: String): Notification {

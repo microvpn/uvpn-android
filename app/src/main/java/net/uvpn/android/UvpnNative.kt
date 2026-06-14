@@ -21,6 +21,7 @@ object UvpnNative {
         fun onDnsAdd(addr: String)
         fun onRedirectGateway()
         fun onConfigured()
+        fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long)
         fun onStopped()
     }
 
@@ -70,6 +71,11 @@ object UvpnNative {
     @JvmStatic
     fun onConfigured() {
         listener?.onConfigured()
+    }
+
+    @JvmStatic
+    fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long) {
+        listener?.onStats(rxBytes, txBytes, rxPkts, txPkts)
     }
 
     @JvmStatic
