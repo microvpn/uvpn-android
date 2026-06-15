@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 package net.uvpn.android
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.View
 import android.view.ViewGroup
 import android.view.LayoutInflater
 import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,9 +27,24 @@ class ProfilesFragment : Fragment() {
     private lateinit var store: ProfileStore
     private lateinit var adapter: ProfileAdapter
 
+    // ACTION_GET_CONTENT (not OpenDocument/ACTION_OPEN_DOCUMENT) so the
+    // chooser also offers third-party file managers (CX File Explorer,
+    // etc.), not just SAF document providers.  Wrapped in createChooser so
+    // the picker is shown even when one app claims the default.
     private val importPicker = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { importUri(it) } }
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK)
+            result.data?.data?.let { importUri(it) }
+    }
+
+    private fun launchImport() {
+        val pick = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*" // .ovpn / .conf have no registered MIME type
+        }
+        importPicker.launch(Intent.createChooser(pick, "Select a profile (.ovpn)"))
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, s: Bundle?
@@ -71,7 +89,7 @@ class ProfilesFragment : Fragment() {
             menu.add("New profile")
             setOnMenuItemClickListener { item ->
                 when (item.title) {
-                    "Import .ovpn file" -> importPicker.launch(arrayOf("*/*"))
+                    "Import .ovpn file" -> launchImport()
                     "New profile" -> (activity as? MainActivity)?.openEditor(null)
                 }
                 true
@@ -135,13 +153,29 @@ class ProfilesFragment : Fragment() {
         if (text.isNullOrBlank()) {
             toast("could not read file"); return
         }
-        val base = uri.lastPathSegment?.substringAfterLast('/')
-            ?.removeSuffix(".ovpn")?.removeSuffix(".conf") ?: "imported"
-        promptName(base) { name ->
+        promptName(displayName(uri)) { name ->
             store.put(name, text)
             UvpnState.selectedProfile.value = name
             refresh()
         }
+    }
+
+    /** The file's display name (sans .ovpn/.conf) for the name placeholder.
+     *  A content:// URI's last path segment is usually a provider document
+     *  id, so query OpenableColumns.DISPLAY_NAME and fall back to it. */
+    private fun displayName(uri: Uri): String {
+        var name: String? = null
+        try {
+            requireContext().contentResolver.query(
+                uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+            )?.use { c ->
+                if (c.moveToFirst() && c.columnCount > 0) name = c.getString(0)
+            }
+        } catch (_: Exception) { /* fall through */ }
+        if (name.isNullOrBlank())
+            name = uri.lastPathSegment?.substringAfterLast('/')
+        return (name ?: "imported")
+            .removeSuffix(".ovpn").removeSuffix(".conf").ifBlank { "imported" }
     }
 
     private fun toast(msg: String) =

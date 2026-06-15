@@ -60,6 +60,12 @@ target_compile_definitions(uvpn PRIVATE
 
 target_compile_options(uvpn PRIVATE -Wall -Wextra)
 
+# 16 KB page-size support (Android 15+ / required by Play from Nov 2025):
+# align the ELF LOAD segments to 16 KB.  NDK r28 makes this the default;
+# r27 (used here) still defaults to 4 KB, so set it explicitly.  The APK's
+# uncompressed .so is 16 KB zip-aligned by AGP >= 8.5.1.
+target_link_options(uvpn PRIVATE "-Wl,-z,max-page-size=16384")
+
 target_link_libraries(uvpn
     ${OPENSSL_DIR}/lib/libssl.a
     ${OPENSSL_DIR}/lib/libcrypto.a
