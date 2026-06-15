@@ -108,8 +108,9 @@ class ConnectionFragment : Fragment() {
         sb.append("Routes   : ").append(
             if (info.routes.isEmpty()) "—" else info.routes.joinToString(", ")
         ).append('\n')
-        if (info.dns.isNotEmpty())
-            sb.append("DNS      : ").append(info.dns.joinToString(", ")).append('\n')
+        sb.append("DNS      : ").append(
+            if (info.dns.isEmpty()) "—" else info.dns.joinToString(", ")
+        ).append('\n')
         sb.append("Uptime   : ").append(upStr)
         b.infoText.text = sb.toString()
     }
