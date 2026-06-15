@@ -221,6 +221,14 @@ done
     || { echo "[emu-e2e] ERROR: pushed DNS 10.99.0.1 not set as the VPN resolver"; exit 1; }
 echo "[emu-e2e] VPN DNS server 10.99.0.1 is active (dumpsys connectivity)."
 
+# every pushed directive is logged (incl. ones uvpn does not implement),
+# so the user can see what the server tried to inject
+"$ADB" logcat -d | grep -q "server pushed 'route 172.16.88.0" \
+    || { echo "[emu-e2e] ERROR: pushed directives not logged"; exit 1; }
+"$ADB" logcat -d | grep -q "unsupported — ignored" \
+    || { echo "[emu-e2e] ERROR: unsupported pushed directives not tagged"; exit 1; }
+echo "[emu-e2e] All pushed directives logged (supported + tagged unsupported)."
+
 # the service surfaces traffic counters once data flows
 echo "[emu-e2e] Waiting for traffic counters..."
 sdl=$(( $(date +%s) + 20 ))
