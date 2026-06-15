@@ -202,7 +202,24 @@ echo "[emu-e2e] App: VpnService established, fd attached to udco."
     || { echo "[emu-e2e] ERROR: pushed route missing from the established device"; exit 1; }
 "$ADB" logcat -d | grep "tun established" | grep -q "dns 10.99.0.1" \
     || { echo "[emu-e2e] ERROR: pushed DNS missing from the established device"; exit 1; }
+# the pushed DNS must be ROUTED into the tunnel (Android ignores an
+# unrouted VPN DNS) — the establish line lists it as a host route
+"$ADB" logcat -d | grep "tun established" | grep -q "10.99.0.1/32" \
+    || { echo "[emu-e2e] ERROR: pushed DNS not routed through the tunnel"; exit 1; }
 echo "[emu-e2e] Authenticated (user/pass) with pushed route + DNS applied."
+
+# the pushed DNS must be registered as the VPN network's resolver
+echo "[emu-e2e] Verifying the VPN DNS server is set in Android..."
+dns_ok=0
+ddl=$(( $(date +%s) + 15 ))
+until [ "$(date +%s)" -ge "$ddl" ]; do
+    if "$ADB" shell dumpsys connectivity 2>/dev/null \
+        | grep -i "DnsAddresses" | grep -q "10.99.0.1"; then dns_ok=1; break; fi
+    sleep 2
+done
+[ "$dns_ok" = 1 ] \
+    || { echo "[emu-e2e] ERROR: pushed DNS 10.99.0.1 not set as the VPN resolver"; exit 1; }
+echo "[emu-e2e] VPN DNS server 10.99.0.1 is active (dumpsys connectivity)."
 
 # the service surfaces traffic counters once data flows
 echo "[emu-e2e] Waiting for traffic counters..."

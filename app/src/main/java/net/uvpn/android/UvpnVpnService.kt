@@ -314,6 +314,29 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             builder.addRoute(d, plen); routeLabels.add("$d/$plen")
         }
         dnsSnap.forEach { builder.addDnsServer(it) }
+        // Android only uses a VPN DNS server that is reachable THROUGH the
+        // VPN, so route each pushed resolver into the tunnel (a host
+        // route).  redirect-gateway already routes everything; otherwise a
+        // VPN-internal or out-of-subnet resolver would be silently
+        // ignored.  Only add a route for a family we actually have an
+        // address in, and skip duplicates.
+        if (!redirectGateway) {
+            val haveV4 = addrSnap.any { !it.first.contains(":") }
+            val haveV6 = addrSnap.any { it.first.contains(":") }
+            dnsSnap.forEach { dns ->
+                val v6 = dns.contains(":")
+                if ((v6 && !haveV6) || (!v6 && !haveV4)) return@forEach
+                val label = "$dns/${if (v6) 128 else 32}"
+                if (label !in routeLabels) {
+                    try {
+                        builder.addRoute(dns, if (v6) 128 else 32)
+                        routeLabels.add(label)
+                    } catch (e: Exception) {
+                        log("uvpn: could not route DNS $dns: $e")
+                    }
+                }
+            }
+        }
         underlyingNetwork?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         try {
             val pfd = builder.establish() ?: run {
