@@ -109,9 +109,10 @@ static int cb_addr_add(const char *ifname, const char *addr, int prefix)
 }
 
 static int cb_route_add(const char *ifname, const char *dst, int prefix,
-			const char *src)
+			const char *gateway, const char *src)
 {
 	(void)ifname;
+	(void)gateway; /* VpnService routes have no next-hop; udco routes */
 	(void)src; /* Android routes carry no source hint */
 
 	JNIEnv *env = jni_env();

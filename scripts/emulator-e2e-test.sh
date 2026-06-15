@@ -98,6 +98,10 @@ trap cleanup EXIT
 
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 ip link set lo up
+# a host living BEHIND the server (local on the server, inside the pushed
+# 172.16.88.0/24 route) — the guest must reach it THROUGH the tunnel, not
+# just the server's own VPN address (guards the udco routed-forwarding fix)
+ip addr add 172.16.88.1/32 dev lo
 
 # username/password check for --auth-user-pass-verify
 VERIFY="/tmp/uvpn-emu-verify-$$.sh"
@@ -254,6 +258,11 @@ echo "[emu-e2e] Data plane OK (server -> Android guest through the tunnel)."
 "$ADB" shell "ping -c3 -W2 $SRV_VPN" >/dev/null 2>&1 \
     || { echo "[emu-e2e] ERROR: ping app -> server failed"; exit 1; }
 echo "[emu-e2e] Data plane OK (Android guest -> server)."
+
+# guest -> a host BEHIND the server (routed forwarding, not the peer addr)
+"$ADB" shell "ping -c3 -W2 172.16.88.1" >/dev/null 2>&1 \
+    || { echo "[emu-e2e] ERROR: ping app -> host behind server (172.16.88.1) failed — routed forwarding broken"; exit 1; }
+echo "[emu-e2e] Routed forwarding OK (Android guest -> 172.16.88.1 through the server)."
 
 # --- clean disconnect -------------------------------------------------- #
 echo
