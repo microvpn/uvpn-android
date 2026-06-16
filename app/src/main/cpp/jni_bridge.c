@@ -137,13 +137,14 @@ static void cb_dns_add(const char *addr)
 	}
 }
 
-static void cb_redirect_gateway(const char *ifname)
+static void cb_redirect_gateway(const char *ifname, bool ipv4, bool ipv6)
 {
 	(void)ifname;
 
 	JNIEnv *env = jni_env();
 
-	(*env)->CallStaticVoidMethod(env, g_cls, g_on_redirect_gw);
+	(*env)->CallStaticVoidMethod(env, g_cls, g_on_redirect_gw,
+				     (jboolean)ipv4, (jboolean)ipv6);
 }
 
 static void cb_configured(const char *ifname)
@@ -308,7 +309,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 	g_on_dns_add = (*env)->GetStaticMethodID(env, g_cls, "onDnsAdd",
 						 "(Ljava/lang/String;)V");
 	g_on_redirect_gw = (*env)->GetStaticMethodID(
-		env, g_cls, "onRedirectGateway", "()V");
+		env, g_cls, "onRedirectGateway", "(ZZ)V");
 	g_on_configured = (*env)->GetStaticMethodID(env, g_cls, "onConfigured",
 						    "()V");
 	g_on_stats = (*env)->GetStaticMethodID(env, g_cls, "onStats", "(JJJJ)V");

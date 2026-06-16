@@ -57,7 +57,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private val addrs = mutableListOf<Pair<String, Int>>()
     private val routes = mutableListOf<Pair<String, Int>>()
     private val dnsServers = mutableListOf<String>()
-    private var redirectGateway = false
+    private var redirectGw4 = false
+    private var redirectGw6 = false
     private var established = false
     private var engineRunning = false
     private var userStopped = false
@@ -187,7 +188,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         currentConfig = config
         remote = parseRemote(config)
         addrs.clear(); routes.clear(); dnsServers.clear()
-        redirectGateway = false
+        redirectGw4 = false; redirectGw6 = false
         established = false
         trafficSeen = false
         lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
@@ -292,8 +293,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         synchronized(dnsServers) { dnsServers.add(addr) }
     }
 
-    override fun onRedirectGateway() {
-        redirectGateway = true
+    override fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean) {
+        redirectGw4 = ipv4
+        redirectGw6 = ipv6
     }
 
     override fun onConfigured() {
@@ -308,39 +310,38 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
         val builder = Builder().setSession("uvpn").setMtu(MTU)
         addrSnap.forEach { (a, plen) -> builder.addAddress(a, plen) }
+        val haveV4 = addrSnap.any { !it.first.contains(":") }
+        val haveV6 = addrSnap.any { it.first.contains(":") }
         val routeLabels = mutableListOf<String>()
-        if (redirectGateway) {
-            builder.addRoute("0.0.0.0", 0)
-            routeLabels.add("0.0.0.0/0")
-            if (addrSnap.any { it.first.contains(":") }) {
-                builder.addRoute("::", 0)
-                routeLabels.add("::/0")
-            }
+        // redirect-gateway: default route per requested family (server may
+        // push e.g. "!ipv4 ipv6"), gated on having that family's address
+        val redirect4 = redirectGw4 && haveV4
+        val redirect6 = redirectGw6 && haveV6
+        if (redirect4) {
+            builder.addRoute("0.0.0.0", 0); routeLabels.add("0.0.0.0/0")
+        }
+        if (redirect6) {
+            builder.addRoute("::", 0); routeLabels.add("::/0")
         }
         routeSnap.forEach { (d, plen) ->
             builder.addRoute(d, plen); routeLabels.add("$d/$plen")
         }
         dnsSnap.forEach { builder.addDnsServer(it) }
-        // Android only uses a VPN DNS server that is reachable THROUGH the
-        // VPN, so route each pushed resolver into the tunnel (a host
-        // route).  redirect-gateway already routes everything; otherwise a
-        // VPN-internal or out-of-subnet resolver would be silently
-        // ignored.  Only add a route for a family we actually have an
-        // address in, and skip duplicates.
-        if (!redirectGateway) {
-            val haveV4 = addrSnap.any { !it.first.contains(":") }
-            val haveV6 = addrSnap.any { it.first.contains(":") }
-            dnsSnap.forEach { dns ->
-                val v6 = dns.contains(":")
-                if ((v6 && !haveV6) || (!v6 && !haveV4)) return@forEach
-                val label = "$dns/${if (v6) 128 else 32}"
-                if (label !in routeLabels) {
-                    try {
-                        builder.addRoute(dns, if (v6) 128 else 32)
-                        routeLabels.add(label)
-                    } catch (e: Exception) {
-                        log("uvpn: could not route DNS $dns: $e")
-                    }
+        // Android only uses a VPN DNS server reachable THROUGH the VPN, so
+        // route each pushed resolver into the tunnel (a host route) —
+        // unless that family's default is already redirected.  Only for a
+        // family we have an address in, skipping duplicates.
+        dnsSnap.forEach { dns ->
+            val v6 = dns.contains(":")
+            if ((v6 && (!haveV6 || redirect6)) || (!v6 && (!haveV4 || redirect4)))
+                return@forEach
+            val label = "$dns/${if (v6) 128 else 32}"
+            if (label !in routeLabels) {
+                try {
+                    builder.addRoute(dns, if (v6) 128 else 32)
+                    routeLabels.add(label)
+                } catch (e: Exception) {
+                    log("uvpn: could not route DNS $dns: $e")
                 }
             }
         }

@@ -19,7 +19,7 @@ object UvpnNative {
         fun onAddrAdd(addr: String, prefixLen: Int)
         fun onRouteAdd(dst: String, prefixLen: Int)
         fun onDnsAdd(addr: String)
-        fun onRedirectGateway()
+        fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean)
         fun onConfigured()
         fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long)
         fun onStopped()
@@ -64,8 +64,8 @@ object UvpnNative {
     }
 
     @JvmStatic
-    fun onRedirectGateway() {
-        listener?.onRedirectGateway()
+    fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean) {
+        listener?.onRedirectGateway(ipv4, ipv6)
     }
 
     @JvmStatic
