@@ -38,6 +38,9 @@ class MainActivity : AppCompatActivity() {
     private data class Pending(val name: String, val user: String?, val pass: String?)
     private var pending: Pending? = null
 
+    // set when launched from a home-screen shortcut: background on connect
+    private var backgroundOnConnect = false
+
     private val consent = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -75,6 +78,22 @@ class MainActivity : AppCompatActivity() {
             tab.text = titles[pos]
         }.attach()
 
+        // When launched from a home-screen shortcut, get out of the way
+        // once connected — send the app to the background so the user
+        // returns to where they were.  Only acts on a shortcut launch
+        // (backgroundOnConnect), and only on CONNECTED.  We deliberately
+        // do NOT clear the flag on DISCONNECTED: the observer becomes
+        // active (and replays the current value) at onStart, which on a
+        // cold launch is the stale DISCONNECTED from before the connect
+        // even starts — clearing there would defeat the whole thing.  A
+        // failed connect just leaves the app in the foreground.
+        UvpnState.state.observe(this) { st ->
+            if (backgroundOnConnect && st == UvpnVpnService.State.CONNECTED) {
+                backgroundOnConnect = false
+                moveTaskToBack(true)
+            }
+        }
+
         handleHeadlessExtras(intent)
     }
 
@@ -91,9 +110,11 @@ class MainActivity : AppCompatActivity() {
             UvpnState.selectedProfile.value = name
             requestConnect(name)
         }
-        // home-screen shortcut tap: connect to the named profile
+        // home-screen shortcut tap: connect to the named profile, then
+        // drop the app to the background once the tunnel is up
         intent.getStringExtra(EXTRA_CONNECT_PROFILE)?.let { name ->
             UvpnState.selectedProfile.value = name
+            backgroundOnConnect = true
             requestConnect(name)
         }
         if (intent.getStringExtra("action") == "disconnect")
