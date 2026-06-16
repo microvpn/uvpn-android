@@ -102,8 +102,12 @@ class ProfilesFragment : Fragment() {
     }
 
     private fun showMenu(name: String, anchor: View) {
+        // this profile is the active connection (so offer Disconnect) when
+        // the engine is up and it's the selected one
+        val active = UvpnState.state.value != UvpnVpnService.State.DISCONNECTED &&
+            UvpnState.selectedProfile.value == name
         PopupMenu(requireContext(), anchor).apply {
-            menu.add("Connect")
+            menu.add(if (active) "Disconnect" else "Connect")
             menu.add("Edit")
             menu.add("Add to home")
             menu.add("Rename")
@@ -111,6 +115,7 @@ class ProfilesFragment : Fragment() {
             setOnMenuItemClickListener { item ->
                 when (item.title) {
                     "Connect" -> (activity as? MainActivity)?.requestConnect(name)
+                    "Disconnect" -> (activity as? MainActivity)?.requestDisconnect()
                     "Edit" -> (activity as? MainActivity)?.openEditor(name)
                     "Add to home" -> addToHome(name)
                     "Rename" -> promptName(name) { newName ->
