@@ -43,6 +43,7 @@ add_library(uvpn SHARED
     ${UVPN_ROOT}/src/reliable.c
     ${UVPN_ROOT}/src/tls_wrap.c
     ${UVPN_ROOT}/src/crypto.c
+    ${UVPN_ROOT}/src/rawkey.c
     ${UVPN_ROOT}/src/session.c
     ${UVPN_ROOT}/src/log.c)
 
