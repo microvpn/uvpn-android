@@ -27,6 +27,11 @@ import net.uvpn.android.databinding.ActivityMainBinding
  */
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        // home-screen shortcut: connect directly to this profile on launch
+        const val EXTRA_CONNECT_PROFILE = "connect_profile"
+    }
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var store: ProfileStore
 
@@ -83,6 +88,11 @@ class MainActivity : AppCompatActivity() {
         intent.getStringExtra("config_b64")?.let { blob ->
             val name = intent.getStringExtra("profile") ?: "imported"
             store.put(name, String(Base64.decode(blob, Base64.DEFAULT)))
+            UvpnState.selectedProfile.value = name
+            requestConnect(name)
+        }
+        // home-screen shortcut tap: connect to the named profile
+        intent.getStringExtra(EXTRA_CONNECT_PROFILE)?.let { name ->
             UvpnState.selectedProfile.value = name
             requestConnect(name)
         }

@@ -14,6 +14,9 @@ import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import net.uvpn.android.databinding.FragmentProfilesBinding
@@ -102,12 +105,14 @@ class ProfilesFragment : Fragment() {
         PopupMenu(requireContext(), anchor).apply {
             menu.add("Connect")
             menu.add("Edit")
+            menu.add("Add to home")
             menu.add("Rename")
             menu.add("Delete")
             setOnMenuItemClickListener { item ->
                 when (item.title) {
                     "Connect" -> (activity as? MainActivity)?.requestConnect(name)
                     "Edit" -> (activity as? MainActivity)?.openEditor(name)
+                    "Add to home" -> addToHome(name)
                     "Rename" -> promptName(name) { newName ->
                         store.rename(name, newName)
                         if (UvpnState.selectedProfile.value == name)
@@ -120,6 +125,29 @@ class ProfilesFragment : Fragment() {
             }
             show()
         }
+    }
+
+    /** Ask the launcher to pin a home-screen icon that connects directly to
+     *  @name (taps MainActivity with the connect_profile extra). */
+    private fun addToHome(name: String) {
+        val ctx = requireContext()
+        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) {
+            toast("launcher does not support home-screen shortcuts")
+            return
+        }
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_CONNECT_PROFILE, name)
+        }
+        val shortcut = ShortcutInfoCompat.Builder(ctx, "connect-$name")
+            .setShortLabel(name)
+            .setLongLabel("Connect $name")
+            .setIcon(IconCompat.createWithResource(ctx, R.drawable.ic_shortcut_vpn))
+            .setIntent(intent)
+            .build()
+        // the launcher shows its own "add to home screen?" confirmation
+        ShortcutManagerCompat.requestPinShortcut(ctx, shortcut, null)
     }
 
     private fun confirmDelete(name: String) {
