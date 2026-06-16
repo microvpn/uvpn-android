@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 package net.uvpn.android
 
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.util.Base64
 import android.widget.EditText
@@ -48,6 +52,13 @@ class MainActivity : AppCompatActivity() {
         pending = null
     }
 
+    // Android 13+: the foreground-service notification is suppressed
+    // without this runtime grant, so the ongoing "connected" notification
+    // would never appear.
+    private val notifPerm = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* result irrelevant; the FGS runs either way */ }
+
     private val titles by lazy {
         arrayOf(
             getString(R.string.tab_connection),
@@ -65,6 +76,18 @@ class MainActivity : AppCompatActivity() {
 
         if (UvpnState.selectedProfile.value == null)
             UvpnState.selectedProfile.value = store.lastUsed ?: store.names().firstOrNull()
+
+        // Clear a stale connection notification if we open while not
+        // connected — e.g. the OS killed the service without a clean
+        // teardown and left its foreground notification behind.
+        if (UvpnState.state.value == UvpnVpnService.State.DISCONNECTED)
+            getSystemService(NotificationManager::class.java).cancel(1)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED) {
+            notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
 
         binding.pager.adapter = object : FragmentStateAdapter(this) {
             override fun getItemCount() = 3

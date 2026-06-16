@@ -64,6 +64,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private var restartPending = false
 
     private var currentState = State.DISCONNECTED
+    private var profileName: String? = null // for the notification title
     private var remote: String? = null
     private var connectedSinceMs = 0L
     private var trafficSeen = false
@@ -113,11 +114,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     store.lastUsed = it
                     UvpnState.selectedProfile.postValue(it)
                 }
+                profileName = profile ?: UvpnState.selectedProfile.value
                 val user = intent.getStringExtra(EXTRA_USERNAME)
                 val pass = intent.getStringExtra(EXTRA_PASSWORD)
                 pendingCredentials =
                     if (user != null && pass != null) user to pass else null
-                startForeground(1, buildNotification("connecting"))
+                startForeground(1, buildNotification("Connecting…"))
                 connect(config)
                 return START_STICKY
             }
@@ -129,7 +131,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForeground(1, buildNotification("connecting (always-on)"))
+                profileName = store.lastUsed
+                startForeground(1, buildNotification("Connecting… (always-on)"))
                 connect(config)
                 return START_STICKY
             }
@@ -259,6 +262,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private fun finishService() {
         setState(State.DISCONNECTED, "")
         stopForeground(STOP_FOREGROUND_REMOVE)
+        // the notification was last updated via NotificationManager.notify
+        // (to refresh state), which stopForeground does not always clear on
+        // every OEM — cancel it explicitly
+        getSystemService(NotificationManager::class.java).cancel(1)
         stopSelf()
     }
 
@@ -436,14 +443,21 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private fun setState(s: State, detail: String) {
         currentState = s
         UvpnState.setState(s, detail)
-        if (s != State.DISCONNECTED) {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.notify(1, buildNotification(
-                when (s) {
-                    State.CONNECTED -> "connected: $detail"
-                    State.RECONNECTING -> "reconnecting ($detail)"
-                    else -> "connecting"
-                }))
+        if (s == State.DISCONNECTED) return
+        val text = when (s) {
+            State.CONNECTED ->
+                if (detail.isNotEmpty()) "Connected · $detail" else "Connected"
+            State.RECONNECTING -> "Reconnecting ($detail)"
+            else -> "Connecting…"
+        }
+        // Update the foreground-service notification by re-calling
+        // startForeground (the documented way) rather than
+        // NotificationManager.notify — mixing the two leaves a stray copy
+        // that stopForeground can't clear.  Marshal to the main thread:
+        // CONNECTED arrives on the native engine thread.
+        handler.post {
+            if (currentState != State.DISCONNECTED)
+                startForeground(1, buildNotification(text))
         }
     }
 
@@ -457,8 +471,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "uvpn", NotificationManager.IMPORTANCE_LOW)
         )
+        // tap the notification -> bring MainActivity (the existing task,
+        // singleTask) to the foreground
         val openApp = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
             PendingIntent.FLAG_IMMUTABLE
         )
         val disconnect = PendingIntent.getService(
@@ -467,7 +485,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL)
-            .setContentTitle("uvpn")
+            .setContentTitle(profileName ?: "uvpn")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(openApp)
