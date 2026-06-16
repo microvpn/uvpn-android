@@ -75,12 +75,53 @@
                     android:layout_marginBottom="8dp" />
 
                 <TextView
-                    android:id="@+id/info_text"
+                    android:id="@+id/info_empty"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="13sp"
+                    android:text="Not connected." />
+
+                <!-- label · ":" · value; the value column (2) stretches, so
+                     a long value wraps under itself, aligned after the ":" -->
+                <TableLayout
+                    android:id="@+id/info_table"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:textSize="13sp"
-                    android:text="—" />
+                    android:stretchColumns="2"
+                    android:shrinkColumns="2"
+                    android:visibility="gone">
+
+                    <TableRow android:id="@+id/info_row_server">
+                        <TextView style="@style/InfoLabel" android:text="Server" />
+                        <TextView style="@style/InfoColon" android:text=":" />
+                        <TextView android:id="@+id/info_server" style="@style/InfoValue" />
+                    </TableRow>
+
+                    <TableRow>
+                        <TextView style="@style/InfoLabel" android:text="VPN IP" />
+                        <TextView style="@style/InfoColon" android:text=":" />
+                        <TextView android:id="@+id/info_addr" style="@style/InfoValue" />
+                    </TableRow>
+
+                    <TableRow>
+                        <TextView style="@style/InfoLabel" android:text="Routes" />
+                        <TextView style="@style/InfoColon" android:text=":" />
+                        <TextView android:id="@+id/info_routes" style="@style/InfoValue" />
+                    </TableRow>
+
+                    <TableRow>
+                        <TextView style="@style/InfoLabel" android:text="DNS" />
+                        <TextView style="@style/InfoColon" android:text=":" />
+                        <TextView android:id="@+id/info_dns" style="@style/InfoValue" />
+                    </TableRow>
+
+                    <TableRow>
+                        <TextView style="@style/InfoLabel" android:text="Uptime" />
+                        <TextView style="@style/InfoColon" android:text=":" />
+                        <TextView android:id="@+id/info_uptime" style="@style/InfoValue" />
+                    </TableRow>
+                </TableLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

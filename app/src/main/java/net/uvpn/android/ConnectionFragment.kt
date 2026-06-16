@@ -83,36 +83,29 @@ class ConnectionFragment : Fragment() {
     private fun renderInfo(info: UvpnState.ConnInfo?) {
         ticker.removeCallbacksAndMessages(null)
         if (info == null) {
-            b.infoText.text = "Not connected."
+            b.infoEmpty.visibility = View.VISIBLE
+            b.infoTable.visibility = View.GONE
             return
         }
-        // refresh the uptime line every second until info changes / view dies
+        b.infoEmpty.visibility = View.GONE
+        b.infoTable.visibility = View.VISIBLE
+        b.infoRowServer.visibility = if (info.remote != null) View.VISIBLE else View.GONE
+        b.infoServer.text = info.remote ?: ""
+        b.infoAddr.text = info.addresses.joinToString(", ")
+        b.infoRoutes.text = if (info.routes.isEmpty()) "—" else info.routes.joinToString(", ")
+        b.infoDns.text = if (info.dns.isEmpty()) "—" else info.dns.joinToString(", ")
+        // refresh only the uptime every second until info changes / view dies
         ticker.post(object : Runnable {
             override fun run() {
                 if (_b == null || UvpnState.info.value !== info) return
-                updateInfoText(info)
+                val up = TimeUnit.MILLISECONDS.toSeconds(
+                    System.currentTimeMillis() - info.connectedSinceMs
+                ).coerceAtLeast(0)
+                b.infoUptime.text = String.format(Locale.US, "%02d:%02d:%02d",
+                    up / 3600, (up % 3600) / 60, up % 60)
                 ticker.postDelayed(this, 1000)
             }
         })
-    }
-
-    private fun updateInfoText(info: UvpnState.ConnInfo) {
-        val up = TimeUnit.MILLISECONDS.toSeconds(
-            System.currentTimeMillis() - info.connectedSinceMs
-        ).coerceAtLeast(0)
-        val upStr = String.format(Locale.US, "%02d:%02d:%02d",
-            up / 3600, (up % 3600) / 60, up % 60)
-        val sb = StringBuilder()
-        info.remote?.let { sb.append("Server   : ").append(it).append('\n') }
-        sb.append("VPN IP   : ").append(info.addresses.joinToString(", ")).append('\n')
-        sb.append("Routes   : ").append(
-            if (info.routes.isEmpty()) "—" else info.routes.joinToString(", ")
-        ).append('\n')
-        sb.append("DNS      : ").append(
-            if (info.dns.isEmpty()) "—" else info.dns.joinToString(", ")
-        ).append('\n')
-        sb.append("Uptime   : ").append(upStr)
-        b.infoText.text = sb.toString()
     }
 
     private fun renderStats(st: UvpnState.Stats?) {
