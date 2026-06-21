@@ -171,22 +171,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
     }
 
-    /** First `remote HOST [PORT]` directive, for the info card. */
-    private fun parseRemote(config: String): String? {
-        for (raw in config.lineSequence()) {
-            val l = raw.trim()
-            if (l.startsWith("remote ")) {
-                val parts = l.split(Regex("\\s+"))
-                if (parts.size >= 2)
-                    return parts[1] + (if (parts.size >= 3) ":${parts[2]}" else "")
-            }
-        }
-        return null
-    }
-
     private fun startEngine(config: String) {
         currentConfig = config
-        remote = parseRemote(config)
+        remote = remotesLabel(config)
         addrs.clear(); routes.clear(); dnsServers.clear()
         redirectGw4 = false; redirectGw6 = false
         established = false

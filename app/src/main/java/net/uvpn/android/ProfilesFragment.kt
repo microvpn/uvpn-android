@@ -81,7 +81,7 @@ class ProfilesFragment : Fragment() {
         val names = store.names()
         b.emptyLabel.visibility = if (names.isEmpty()) View.VISIBLE else View.GONE
         adapter.submit(
-            names.map { it to firstRemote(store.get(it) ?: "") },
+            names.map { it to remotesLabel(store.get(it) ?: "") },
             UvpnState.selectedProfile.value
         )
     }
@@ -220,14 +220,26 @@ class ProfilesFragment : Fragment() {
     }
 }
 
-/** First `remote HOST [PORT]` of a config, for the list subtitle. */
-fun firstRemote(config: String): String? {
-    for (raw in config.lineSequence()) {
-        val l = raw.trim()
-        if (l.startsWith("remote ")) {
-            val p = l.split(Regex("\\s+"))
-            if (p.size >= 2) return p[1] + (if (p.size >= 3) ":${p[2]}" else "")
+/** Every `remote HOST [PORT]` of a config, as "host:port", in order, whether
+ *  top level or inside `<connection>` blocks (uvpn's per-remote credentials),
+ *  so multi-server profiles list all their servers. */
+fun remotes(config: String): List<String> =
+    config.lineSequence()
+        .map { it.trim() }
+        .filter { it.startsWith("remote ") }
+        .mapNotNull {
+            val p = it.split(Regex("\\s+"))
+            if (p.size >= 2) p[1] + (if (p.size >= 3) ":${p[2]}" else "") else null
         }
+        .toList()
+
+/** Compact server label for a profile: "host:port", or "host:port +N more"
+ *  when several `<connection>` blocks are present. */
+fun remotesLabel(config: String): String? {
+    val r = remotes(config)
+    return when {
+        r.isEmpty() -> null
+        r.size == 1 -> r[0]
+        else -> "${r[0]} +${r.size - 1} more"
     }
-    return null
 }
