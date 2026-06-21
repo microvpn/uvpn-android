@@ -34,6 +34,19 @@ class EditorActivity : AppCompatActivity() {
         # <tls-crypt> ... </tls-crypt>
         # auth-user-pass               (prompts for credentials)
         keepalive 10 60
+
+        # Several servers at once?  Give each its own <connection> block
+        # (replaces the bare 'remote' above).  The global <cert>/<key> apply
+        # to all; each block pins its server and may use its own tls-crypt:
+        # <connection>
+        # remote vpn1.example.com 1194
+        # peer-fingerprint SHA256:...
+        # tls-crypt <base64-key>        (optional; else the global one)
+        # </connection>
+        # <connection>
+        # remote vpn2.example.com 1194
+        # peer-fingerprint SHA256:...
+        # </connection>
     """.trimIndent()
 
     override fun onCreate(savedInstanceState: Bundle?) {
