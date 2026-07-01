@@ -1,0 +1,244 @@
+#!/bin/bash
+# SPDX-License-Identifier: MPL-2.0
+# emulator-multiserver-e2e-test.sh — uvpn-android "add a server live" e2e
+#
+# Boots the Android emulator and TWO stock OpenVPN --server instances in one
+# root-mapped user namespace (slirp maps 10.0.2.2 to the namespace loopback,
+# where both servers listen on 1194 and 1195).  The app connects profile A
+# (server 1), then ADDS profile B (server 2) to the SAME live session via the
+# ControlReceiver (no disconnect).  Verifies: the reload keeps A's session,
+# B connects, the tun is re-established with BOTH addresses, and the data
+# plane works to BOTH servers.  Fully unprivileged.
+#
+# Usage:  bash scripts/emulator-multiserver-e2e-test.sh
+
+set -euo pipefail
+
+if [ -z "${UVPN_TEST_UNSHARED:-}" ]; then
+    unshare -r -m -n true 2>/dev/null \
+        || { echo "[ms-e2e] ERROR: cannot create user namespaces"; exit 1; }
+    export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
+    export ANDROID_AVD_HOME=/tmp/uvpn-avd-home
+    SDK_PRE="${ANDROID_HOME:-$HOME/Android/Sdk}"
+    mkdir -p "$ANDROID_AVD_HOME"
+    if [ ! -d "$ANDROID_AVD_HOME/uvpntest.avd" ]; then
+        echo "[ms-e2e] Creating AVD..."
+        echo no | "$SDK_PRE/cmdline-tools/latest/bin/avdmanager" create avd \
+            -n uvpntest -k "system-images;android-35;google_apis;x86_64" \
+            --force >/dev/null
+    fi
+    export UVPN_TEST_UNSHARED=1
+    exec unshare -r -m -n bash "$0" "$@"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$SCRIPT_DIR/.."
+SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+ADB="$SDK/platform-tools/adb"
+EMULATOR="$SDK/emulator/emulator"
+APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
+CERTS_DIR="${CERTS_DIR:-$ROOT/../uvpn/test/certs}"
+
+source "$ROOT/../uvpn/test/lib-openvpn.sh"
+OPENVPN_BIN="$(openvpn_pick "${OPENVPN_BIN:-}" || true)"
+
+BOOT_TIMEOUT=300
+CONNECT_TIMEOUT=60
+
+export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
+export ANDROID_AVD_HOME=/tmp/uvpn-avd-home
+S1_LOG="/tmp/uvpn-ms-s1-$$.log"; S2_LOG="/tmp/uvpn-ms-s2-$$.log"
+EMU_LOG="/tmp/uvpn-ms-emu-$$.log"
+CONF_A="/tmp/uvpn-ms-a-$$.ovpn"; CONF_B="/tmp/uvpn-ms-b-$$.ovpn"
+S1_PID=""; S2_PID=""; EMU_PID=""
+
+cleanup() {
+    local rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "[ms-e2e] ✗ FAILED (exit code $rc)"
+        echo; echo "=== app logcat (uvpn) ==="
+        timeout 10 "$ADB" logcat -d 2>/dev/null | grep -iE "uvpn|AndroidRuntime|FATAL" | tail -50 || true
+        echo; echo "=== server1 log ==="; tail -20 "$S1_LOG" 2>/dev/null || true
+        echo; echo "=== server2 log ==="; tail -20 "$S2_LOG" 2>/dev/null || true
+    fi
+    "$ADB" emu kill >/dev/null 2>&1 || true
+    sleep 2
+    [ -n "$EMU_PID" ] && kill "$EMU_PID" 2>/dev/null || true
+    [ -n "$S1_PID" ] && kill "$S1_PID" 2>/dev/null || true
+    [ -n "$S2_PID" ] && kill "$S2_PID" 2>/dev/null || true
+    "$ADB" kill-server >/dev/null 2>&1 || true
+    [ $rc -eq 0 ] && echo "[ms-e2e] ✓ PASSED"
+    rm -f "$S1_LOG" "$S2_LOG" "$EMU_LOG" "$CONF_A" "$CONF_B"
+    exit $rc
+}
+trap cleanup EXIT
+
+[ -f "$APK" ] || { echo "[ms-e2e] ERROR: $APK missing (gradle assembleDebug)"; exit 1; }
+[ -x "$EMULATOR" ] || { echo "[ms-e2e] ERROR: emulator not installed"; exit 1; }
+[ -n "$OPENVPN_BIN" ] || { echo "[ms-e2e] ERROR: no stock OpenVPN >= 2.7.0"; exit 1; }
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "[ms-e2e] ERROR: /dev/kvm not usable"; exit 1; }
+[ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
+
+mount -t tmpfs tmpfs /run 2>/dev/null || true
+ip link set lo up
+# A host living behind each server (on the shared loopback), so we can verify
+# the client reaches a network the server pushed a route for — the strongest
+# source-NAT check, since such a destination is off every tun subnet and its
+# packets must carry the server's own assigned address.
+ip addr add 172.16.88.1/32 dev lo 2>/dev/null || true
+ip addr add 172.16.99.1/32 dev lo 2>/dev/null || true
+
+# one stock --server; $1=tun $2=lport $3=vpn-net $4=server-cert $5=pushed-route $6=log
+start_server() {
+    "$OPENVPN_BIN" \
+        --dev "$1" --dev-type tun \
+        --proto udp --lport "$2" \
+        --server "$3" 255.255.255.0 --topology subnet --dh none \
+        --cert "$CERTS_DIR/$4.crt" --key "$CERTS_DIR/$4.key" \
+        --peer-fingerprint "$(sed 's/^SHA256://' "$CERTS_DIR/nodeA.fp")" \
+        --tls-crypt "$CERTS_DIR/tc.key" \
+        --data-ciphers AES-256-GCM \
+        --push "route $5 255.255.255.0" \
+        --keepalive 2 20 --disable-dco --verb 3 \
+        >>"$6" 2>&1 &
+}
+
+echo "[ms-e2e] Starting two --server instances (1194 nodeB / 1195 nodeC)..."
+start_server tun0 1194 10.99.0.0 nodeB 172.16.88.0 "$S1_LOG"; S1_PID=$!
+start_server tun1 1195 10.98.0.0 nodeC 172.16.99.0 "$S2_LOG"; S2_PID=$!
+
+echo "[ms-e2e] Booting emulator (headless, KVM)..."
+"$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
+    -gpu swiftshader_indirect -no-snapshot -wipe-data >"$EMU_LOG" 2>&1 &
+EMU_PID=$!
+"$ADB" start-server >/dev/null 2>&1
+deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
+until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: boot timeout"; exit 1; }
+    kill -0 "$EMU_PID" 2>/dev/null || { echo "[ms-e2e] ERROR: emulator died"; exit 1; }
+    sleep 5
+done
+echo "[ms-e2e] Emulator booted."
+
+# A cold boot (-wipe-data) can leave the radio/data network down for a while
+# after sys.boot_completed, so the first connect would hit "Network is
+# unreachable".  Wait for a default network (Android keeps the default route
+# in a per-network policy table, not /proc/net/route, so ask Connectivity
+# Manager).
+echo "[ms-e2e] Waiting for emulator data network..."
+deadline=$(( $(date +%s) + 240 ))
+until "$ADB" shell dumpsys connectivity 2>/dev/null \
+        | grep -qE "Active default network: [0-9]+"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: no data network"; exit 1; }
+    sleep 3
+done
+
+"$ADB" install -r "$APK" >/dev/null
+"$ADB" shell appops set net.uvpn.android ACTIVATE_VPN allow
+"$ADB" shell input keyevent KEYCODE_WAKEUP || true
+"$ADB" shell wm dismiss-keyguard || true
+"$ADB" logcat -c || true
+
+# cert-only profiles (no auth-user-pass -> mergeable); differ by port + server fp
+mkprofile() { # $1=port $2=server-fp-node $3=outfile
+    cat > "$3" <<EOF
+client
+dev tun0
+remote 10.0.2.2 $1
+peer-fingerprint $(cat "$CERTS_DIR/$2.fp")
+keepalive 2 20
+<cert>
+$(cat "$CERTS_DIR/nodeA.crt")
+</cert>
+<key>
+$(cat "$CERTS_DIR/nodeA.key")
+</key>
+<tls-crypt>
+$(cat "$CERTS_DIR/tc.key")
+</tls-crypt>
+EOF
+}
+mkprofile 1194 nodeB "$CONF_A"
+mkprofile 1195 nodeC "$CONF_B"
+
+# --- connect profile A --------------------------------------------------- #
+echo "[ms-e2e] Connecting profile A (server 1)..."
+"$ADB" shell am start -n net.uvpn.android/.MainActivity \
+    --es profile A --es config_b64 "$(base64 -w0 "$CONF_A")" >/dev/null
+
+deadline=$(( $(date +%s) + CONNECT_TIMEOUT ))
+while ! grep -q "Peer Connection Initiated" "$S1_LOG" 2>/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: server 1 no handshake"; exit 1; }
+    sleep 2
+done
+deadline=$(( $(date +%s) + CONNECT_TIMEOUT ))
+until "$ADB" logcat -d 2>/dev/null | grep -q "tun established and attached"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: A never established the tun"; exit 1; }
+    sleep 2
+done
+echo "[ms-e2e] Profile A up (10.99.0.2)."
+
+# --- store profile B, then ADD it to the live session -------------------- #
+echo "[ms-e2e] Importing profile B and adding it to the session..."
+"$ADB" shell am start -n net.uvpn.android/.MainActivity \
+    --es profile B --es config_b64 "$(base64 -w0 "$CONF_B")" >/dev/null
+sleep 3
+"$ADB" shell input keyevent KEYCODE_BACK || true   # dismiss the add/switch dialog
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.ADD --es profile B >/dev/null
+
+# reload must reconcile without dropping A, and server 2 must connect
+deadline=$(( $(date +%s) + CONNECT_TIMEOUT ))
+while ! grep -q "Peer Connection Initiated" "$S2_LOG" 2>/dev/null; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: server 2 never connected after add"; exit 1; }
+    sleep 2
+done
+echo "[ms-e2e] Server 2 connected."
+
+"$ADB" logcat -d | grep -q "reload: reconciling topology" \
+    || { echo "[ms-e2e] ERROR: reload did not run"; exit 1; }
+"$ADB" logcat -d | grep -q "reload: removing" \
+    && { echo "[ms-e2e] ERROR: a server was removed during add"; exit 1; } || true
+# server 1 must NOT have re-handshaked (its session was kept)
+[ "$(grep -c "Peer Connection Initiated" "$S1_LOG")" = 1 ] \
+    || { echo "[ms-e2e] ERROR: server 1 session bounced during add"; exit 1; }
+
+# the tun must be re-established with BOTH servers' addresses
+deadline=$(( $(date +%s) + 20 ))
+until "$ADB" logcat -d 2>/dev/null | grep "tun re-established" | grep -q "10.98.0.2"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: tun not re-established with server 2 address"; exit 1; }
+    sleep 2
+done
+"$ADB" logcat -d | grep "tun re-established" | grep -q "10.99.0.2" \
+    || { echo "[ms-e2e] ERROR: re-established tun dropped server 1 address"; exit 1; }
+echo "[ms-e2e] Tun re-established with BOTH addresses (10.99.0.2 + 10.98.0.2)."
+
+# --- data plane to BOTH servers ----------------------------------------- #
+# The tun carries a SINGLE address (10.99.0.2, server 1's), so every packet is
+# sourced from it; server 2 and the behind-networks are off that subnet and are
+# reachable only because the native data plane rewrites the source to each
+# server's own assigned address (dco_peer_set_snat).
+dp_ping() { "$ADB" shell "ping -c3 -W2 $1" >/dev/null 2>&1; }
+
+dp_ping 10.99.0.1 \
+    || { echo "[ms-e2e] ERROR: server 1 gateway (10.99.0.1) unreachable"; exit 1; }
+echo "[ms-e2e] Server 1 gateway reachable."
+dp_ping 10.98.0.1 \
+    || { echo "[ms-e2e] ERROR: server 2 gateway (10.98.0.1) unreachable — source-NAT broken"; exit 1; }
+echo "[ms-e2e] Server 2 gateway reachable (added server, source-NAT)."
+dp_ping 172.16.88.1 \
+    || { echo "[ms-e2e] ERROR: network behind server 1 (172.16.88.1) unreachable"; exit 1; }
+echo "[ms-e2e] Network behind server 1 reachable."
+dp_ping 172.16.99.1 \
+    || { echo "[ms-e2e] ERROR: network behind server 2 (172.16.99.1) unreachable — source-NAT broken"; exit 1; }
+echo "[ms-e2e] Network behind server 2 reachable (added server, source-NAT off-subnet)."
+
+# --- disconnect (whole session) ----------------------------------------- #
+echo "[ms-e2e] Disconnecting the whole session..."
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.DISCONNECT >/dev/null
+ok=0; for _ in $(seq 1 20); do
+    "$ADB" logcat -d 2>/dev/null | grep -q "engine stopped" && { ok=1; break; }; sleep 1
+done
+[ "$ok" = 1 ] || { echo "[ms-e2e] ERROR: engine did not stop"; exit 1; }
+echo "[ms-e2e] Both servers disconnected cleanly."
