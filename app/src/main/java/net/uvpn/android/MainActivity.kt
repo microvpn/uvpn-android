@@ -210,6 +210,22 @@ class MainActivity : AppCompatActivity() {
         showConnection()
     }
 
+    /** Remove one profile's server from the running session (keeps the rest). */
+    fun requestRemove(name: String) {
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setMessage("Remove \"$name\" from the session? The other servers stay connected.")
+            .setPositiveButton("Remove") { _, _ ->
+                startService(
+                    Intent(this, UvpnVpnService::class.java)
+                        .setAction(UvpnVpnService.ACTION_REMOVE)
+                        .putExtra(UvpnVpnService.EXTRA_PROFILE, name)
+                )
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     fun requestDisconnect() {
         startService(
             Intent(this, UvpnVpnService::class.java)

@@ -115,6 +115,12 @@ class ConnectionFragment : Fragment() {
                 else "${s.profile}: ${s.addresses.joinToString(", ")}"
             row.siRoutes.text = s.routes.joinIfAny()
             row.siDns.text = s.dns.joinIfAny()
+            // Per-server disconnect, only when more than one server is joined
+            // (removing the last one is the whole-session Disconnect button).
+            row.siRemove.visibility = if (servers.size > 1) View.VISIBLE else View.GONE
+            row.siRemove.setOnClickListener {
+                (activity as? MainActivity)?.requestRemove(s.profile)
+            }
             b.infoSections.addView(row.root)
         }
 
