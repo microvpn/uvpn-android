@@ -337,12 +337,14 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
         val gone = active.removeAt(idx)
         val label = ConfigMerge.remoteLabel(gone.config)
-        // Forget the gone server's reported info + DNS (no native dns_del), in
-        // that order so its DNS is read before the entry is dropped.  postActive()
+        // Forget the gone server's reported info + DNS (no native dns_del).  Its
+        // serverInfo is keyed by the native "host:port" label, which may carry a
+        // port the profile omitted, so find it by profile name.  postActive()
         // below republishes the sections from the shrunk active set.
-        val goneDns = label?.let { serverInfo[it]?.dns }.orEmpty()
+        val goneKey = serverInfo.entries.firstOrNull { it.value.profile == name }?.key
+        val goneDns = goneKey?.let { serverInfo[it]?.dns }.orEmpty()
         synchronized(dnsServers) { dnsServers.removeAll(goneDns.toSet()) }
-        label?.let { serverInfo.remove(it) }
+        goneKey?.let { serverInfo.remove(it) }
 
         val merged = ConfigMerge.buildMergedConfig(active, filesDir, sessionCreds)
         val stale = credFiles - merged.credFiles.toSet()
@@ -465,14 +467,27 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         rebuildServerInfos()
     }
 
-    /** The active profile whose remote is @server (native "host:port", v6
-     *  bracketed), or @server itself when none matches. */
+    /** The active profile whose remote is @server, or @server itself when none
+     *  matches.  The native label is always "host:port" (IPv6 bracketed), while
+     *  a profile's remoteLabel may omit the port ("remote host" -> "host"), so
+     *  match on host first and only require the port when both carry one. */
     private fun profileForServer(server: String): String {
-        val norm = server.removePrefix("[").replaceFirst("]:", ":")
+        val (sh, sp) = splitHostPort(server)
         return active.firstOrNull {
-            val lbl = ConfigMerge.remoteLabel(it.config)
-            lbl == server || lbl == norm
+            val (lh, lp) = splitHostPort(ConfigMerge.remoteLabel(it.config) ?: "")
+            lh.isNotEmpty() && lh.equals(sh, ignoreCase = true) &&
+                (lp == null || sp == null || lp == sp)
         }?.name ?: server
+    }
+
+    /** Split "host", "host:port" or "[v6]:port" into (host, port?). */
+    private fun splitHostPort(s: String): Pair<String, String?> = when {
+        s.startsWith("[") ->
+            s.substringAfter("[").substringBefore("]") to
+                s.substringAfter("]:", "").ifEmpty { null }
+        s.count { it == ':' } == 1 ->
+            s.substringBefore(":") to s.substringAfter(":").ifEmpty { null }
+        else -> s to null // bare host or bare IPv6 literal (no port)
     }
 
     override fun onConfigured() {
