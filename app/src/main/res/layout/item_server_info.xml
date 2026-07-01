@@ -22,12 +22,6 @@
         android:shrinkColumns="2">
 
         <TableRow>
-            <TextView style="@style/InfoLabel" android:text="VPN IP" />
-            <TextView style="@style/InfoColon" android:text=":" />
-            <TextView android:id="@+id/si_addr" style="@style/InfoValue" />
-        </TableRow>
-
-        <TableRow>
             <TextView style="@style/InfoLabel" android:text="Routes" />
             <TextView style="@style/InfoColon" android:text=":" />
             <TextView android:id="@+id/si_routes" style="@style/InfoValue" />

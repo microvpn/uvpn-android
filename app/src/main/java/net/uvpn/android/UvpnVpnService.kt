@@ -383,9 +383,19 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     override fun onServerInfo(server: String, addr: String, routes: String, dns: String) {
         fun toks(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         // Keyed by server label, join order preserved: one UI section per server.
-        serverInfo[server] =
-            UvpnState.ServerInfo(server, toks(addr), toks(routes), toks(dns))
+        serverInfo[server] = UvpnState.ServerInfo(
+            server, profileForServer(server), toks(addr), toks(routes), toks(dns))
         UvpnState.serverInfos.postValue(serverInfo.values.toList())
+    }
+
+    /** The active profile whose remote is @server (native "host:port", v6
+     *  bracketed), or @server itself when none matches. */
+    private fun profileForServer(server: String): String {
+        val norm = server.removePrefix("[").replaceFirst("]:", ":")
+        return active.firstOrNull {
+            val lbl = ConfigMerge.remoteLabel(it.config)
+            lbl == server || lbl == norm
+        }?.name ?: server
     }
 
     override fun onConfigured() {

@@ -110,8 +110,9 @@ class ConnectionFragment : Fragment() {
         val inflater = LayoutInflater.from(requireContext())
         for (s in servers) {
             val row = ItemServerInfoBinding.inflate(inflater, b.infoSections, false)
-            row.siServer.text = s.server
-            row.siAddr.text = s.addresses.joinIfAny()
+            // "profile: assigned VPN IP(s)"
+            row.siServer.text = if (s.addresses.isEmpty()) s.profile
+                else "${s.profile}: ${s.addresses.joinToString(", ")}"
             row.siRoutes.text = s.routes.joinIfAny()
             row.siDns.text = s.dns.joinIfAny()
             b.infoSections.addView(row.root)

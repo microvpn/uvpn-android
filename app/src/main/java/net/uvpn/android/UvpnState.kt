@@ -33,6 +33,7 @@ object UvpnState {
     /** What one connected server pushed (its own section in the UI). */
     data class ServerInfo(
         val server: String,
+        val profile: String, // profile the server came from (falls back to server)
         val addresses: List<String>,
         val routes: List<String>,
         val dns: List<String>,
