@@ -174,13 +174,19 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (connected && !inSession) {
+            // A VPN session is already running.  Offer, in this order, to add
+            // the server to it, disconnect and switch, or cancel.  A list (not
+            // typed buttons) keeps the actions in exactly this order.
+            val actions = arrayOf("Add to session", "Switch", "Cancel")
             AlertDialog.Builder(this)
                 .setTitle(name)
-                .setMessage("A VPN session is already running. Add this server " +
-                    "to it, or disconnect and switch?")
-                .setPositiveButton("Add to session") { _, _ -> requestAdd(name) }
-                .setNeutralButton("Switch") { _, _ -> startConnectFlow(name, config) }
-                .setNegativeButton("Cancel", null)
+                .setItems(actions) { d, which ->
+                    when (which) {
+                        0 -> requestAdd(name)
+                        1 -> startConnectFlow(name, config)
+                        else -> d.dismiss()
+                    }
+                }
                 .show()
             return
         }
