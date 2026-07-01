@@ -41,6 +41,11 @@ object UvpnState {
     // outstanding.  MainActivity reacts (open a browser / prompt for a code).
     val authPending = MutableLiveData<String?>(null)
 
+    // Profiles whose servers are joined in the current session (empty when
+    // disconnected); a one-off user-facing message (rejected add, etc.).
+    val activeProfiles = MutableLiveData<List<String>>(emptyList())
+    val transientMessage = MutableLiveData<String?>(null)
+
     // Log: a bounded buffer exposed as one growing string so a freshly
     // opened Log tab shows recent history, not just lines since it opened.
     private const val LOG_CAP = 64 * 1024
@@ -72,6 +77,7 @@ object UvpnState {
             stats.postValue(null)
             info.postValue(null)
             authPending.postValue(null)
+            activeProfiles.postValue(emptyList())
         }
     }
 }

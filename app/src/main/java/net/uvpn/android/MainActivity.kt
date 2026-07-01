@@ -124,6 +124,11 @@ class MainActivity : AppCompatActivity() {
             if (extra != null) handleAuthPending(extra)
         }
 
+        // One-off messages (e.g. a rejected "add to session").
+        UvpnState.transientMessage.observe(this) { msg ->
+            if (msg != null) { toast(msg); UvpnState.transientMessage.value = null }
+        }
+
         handleHeadlessExtras(intent)
     }
 
@@ -159,10 +164,44 @@ class MainActivity : AppCompatActivity() {
         val config = store.get(name) ?: run {
             toast("profile not found"); return
         }
+        // Already connected to other server(s)? Offer to add this profile to
+        // the live session instead of replacing it.
+        val connected = UvpnState.state.value != UvpnVpnService.State.DISCONNECTED &&
+            UvpnState.state.value != null
+        val inSession = UvpnState.activeProfiles.value?.contains(name) == true
+        if (connected && inSession) {
+            toast("\"$name\" is already in the session")
+            return
+        }
+        if (connected && !inSession) {
+            AlertDialog.Builder(this)
+                .setTitle(name)
+                .setMessage("A VPN session is already running. Add this server " +
+                    "to it, or disconnect and switch?")
+                .setPositiveButton("Add to session") { _, _ -> requestAdd(name) }
+                .setNeutralButton("Switch") { _, _ -> startConnectFlow(name, config) }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        startConnectFlow(name, config)
+    }
+
+    private fun startConnectFlow(name: String, config: String) {
         UvpnState.selectedProfile.value = name
         val needsCreds = config.lineSequence().any { it.trim() == "auth-user-pass" } &&
             !config.contains("<auth-user-pass>")
         if (needsCreds) promptCredentials(name) else launchConsent(Pending(name, null, null))
+    }
+
+    /** Add a profile's server to the running session (no consent needed). */
+    private fun requestAdd(name: String) {
+        startService(
+            Intent(this, UvpnVpnService::class.java)
+                .setAction(UvpnVpnService.ACTION_ADD)
+                .putExtra(UvpnVpnService.EXTRA_PROFILE, name)
+        )
+        showConnection()
     }
 
     fun requestDisconnect() {
