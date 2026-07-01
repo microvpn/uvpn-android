@@ -18,6 +18,8 @@ object UvpnNative {
         fun onSocketCreated(fd: Int)
         fun onAddrAdd(addr: String, prefixLen: Int)
         fun onRouteAdd(dst: String, prefixLen: Int)
+        fun onAddrDel(addr: String, prefixLen: Int)
+        fun onRouteDel(dst: String, prefixLen: Int)
         fun onDnsAdd(addr: String)
         fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean)
         fun onConfigured()
@@ -73,6 +75,16 @@ object UvpnNative {
     @JvmStatic
     fun onRouteAdd(dst: String, prefixLen: Int) {
         listener?.onRouteAdd(dst, prefixLen)
+    }
+
+    @JvmStatic
+    fun onAddrDel(addr: String, prefixLen: Int) {
+        listener?.onAddrDel(addr, prefixLen)
+    }
+
+    @JvmStatic
+    fun onRouteDel(dst: String, prefixLen: Int) {
+        listener?.onRouteDel(dst, prefixLen)
     }
 
     @JvmStatic

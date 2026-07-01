@@ -43,6 +43,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     companion object {
         const val ACTION_CONNECT = "net.uvpn.android.CONNECT"
         const val ACTION_ADD = "net.uvpn.android.ADD" // add a server to the live session
+        const val ACTION_REMOVE = "net.uvpn.android.REMOVE" // drop one server from it
         const val ACTION_DISCONNECT = "net.uvpn.android.DISCONNECT"
         const val EXTRA_CONFIG = "config"        // raw profile text
         const val EXTRA_PROFILE = "profile"      // name in the ProfileStore
@@ -52,6 +53,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         private const val CHANNEL = "uvpn"
         private const val MTU = 1416 // mirrors the native data plane
         private const val MAX_SERVERS = 16 // uvpn MAX_REMOTES
+        // The tun's single fixed source address per family; the native data
+        // plane source-NATs it to each server's own assigned address, so all
+        // servers are symmetric and any one can be removed live.  Internal
+        // only (never on the wire).  MUST match uvpn's UVPN_MT_PLACEHOLDER4/6.
+        private const val PLACEHOLDER_V4 = "192.0.0.8"      // RFC 7600 dummy
+        private const val PLACEHOLDER_V6 = "fd00:6e:706e::1"
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -144,6 +151,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             ACTION_ADD -> {
                 val name = intent.getStringExtra(EXTRA_PROFILE)
                 if (name != null) addProfile(name)
+                return START_STICKY
+            }
+            ACTION_REMOVE -> {
+                val name = intent.getStringExtra(EXTRA_PROFILE)
+                if (name != null) removeProfile(name)
                 return START_STICKY
             }
             else -> {
@@ -290,6 +302,43 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         credFiles = emptyList()
     }
 
+    /**
+     * Drop one profile's server from the running session without disturbing the
+     * others: rewrite uvpn.conf without it and reload (the engine tears that
+     * remote down, re-fires configured, and the tun re-establishes shrunk).
+     * Removing the last server ends the whole session.
+     */
+    private fun removeProfile(name: String) {
+        if (!engineRunning) return
+        val idx = active.indexOfFirst { it.name == name }
+        if (idx < 0) {
+            UvpnState.transientMessage.postValue("\"$name\" is not in the session")
+            return
+        }
+        if (active.size <= 1) { // the last server: tear the whole thing down
+            disconnect()
+            return
+        }
+        val gone = active.removeAt(idx)
+        val label = ConfigMerge.remoteLabel(gone.config)
+        // Forget the gone server's reported info + DNS (no native dns_del), in
+        // that order so its DNS is read before the entry is dropped.
+        val goneDns = label?.let { serverInfo[it]?.dns }.orEmpty()
+        synchronized(dnsServers) { dnsServers.removeAll(goneDns.toSet()) }
+        label?.let { serverInfo.remove(it) }
+        UvpnState.serverInfos.postValue(serverInfo.values.toList())
+
+        val merged = ConfigMerge.buildMergedConfig(active, filesDir, sessionCreds)
+        val stale = credFiles - merged.credFiles.toSet()
+        stale.forEach { runCatching { it.delete() } }
+        credFiles = merged.credFiles
+        currentConfig = merged.config
+        File(filesDir, "uvpn.conf").writeText(merged.config)
+        log("uvpn: removing server $label from the session")
+        UvpnNative.reload()
+        postActive()
+    }
+
     private fun disconnect() {
         userStopped = true
         restartPending = false
@@ -364,6 +413,17 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         synchronized(routes) { routes.add(dst to prefixLen) }
     }
 
+    // Removal (a server dropped via reload): the engine tears the gone
+    // session down and emits del callbacks; shrink the union so the following
+    // re-established tun no longer carries the removed server.
+    override fun onAddrDel(addr: String, prefixLen: Int) {
+        synchronized(addrs) { addrs.remove(addr to prefixLen) }
+    }
+
+    override fun onRouteDel(dst: String, prefixLen: Int) {
+        synchronized(routes) { routes.remove(dst to prefixLen) }
+    }
+
     override fun onDnsAdd(addr: String) {
         synchronized(dnsServers) { dnsServers.add(addr) }
     }
@@ -423,33 +483,29 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
         val builder = Builder().setSession("uvpn").setMtu(MTU)
         val routeLabels = mutableListOf<String>()
-        // The VpnService device carries a SINGLE address per family (the first
-        // assigned): Android's Builder cannot set a per-route source, so with
-        // several servers the OS would source all off-subnet traffic from the
-        // first address and the other servers would drop it.  Keep that one
-        // canonical address and route every other server's subnet into the tun
-        // instead — the native data plane source-NATs it to that server's own
-        // assigned address (dco_peer_set_snat), which is why the native side
-        // designates the SAME first-assigned address as canonical.
-        var keptV4 = false
-        var keptV6 = false
-        addrSnap.forEach { (a, plen) ->
-            val v6 = a.contains(":")
-            if ((v6 && !keptV6) || (!v6 && !keptV4)) {
-                builder.addAddress(a, plen)
-                if (v6) keptV6 = true else keptV4 = true
-            } else {
-                try {
-                    val net = maskedNetwork(a, plen)
-                    builder.addRoute(net, plen)
-                    routeLabels.add("$net/$plen")
-                } catch (e: Exception) {
-                    log("uvpn: could not route added server subnet $a/$plen: $e")
-                }
-            }
-        }
         val haveV4 = addrSnap.any { !it.first.contains(":") }
         val haveV6 = addrSnap.any { it.first.contains(":") }
+        // The VpnService device cannot set a per-route source, so with several
+        // servers the OS would source all traffic from one address and the
+        // other servers would drop it.  Give the tun a single FIXED placeholder
+        // address per family and route every server's subnet into it; the
+        // native data plane source-NATs from the placeholder to each server's
+        // own assigned address (dco_peer_set_snat).  All servers are thus
+        // symmetric, so any one can be removed live.
+        if (haveV4) builder.addAddress(PLACEHOLDER_V4, 32)
+        if (haveV6) builder.addAddress(PLACEHOLDER_V6, 128)
+        addrSnap.forEach { (a, plen) ->
+            try {
+                val net = maskedNetwork(a, plen)
+                val label = "$net/$plen"
+                if (label !in routeLabels) {
+                    builder.addRoute(net, plen)
+                    routeLabels.add(label)
+                }
+            } catch (e: Exception) {
+                log("uvpn: could not route server subnet $a/$plen: $e")
+            }
+        }
         // redirect-gateway: default route per requested family (server may
         // push e.g. "!ipv4 ipv6"), gated on having that family's address
         val redirect4 = redirectGw4 && haveV4
