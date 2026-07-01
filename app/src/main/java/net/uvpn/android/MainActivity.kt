@@ -5,6 +5,7 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -117,6 +118,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Off-band auth: open the browser (WEB_AUTH/OPEN_URL) or prompt for a
+        // code (CR_TEXT).  Cleared once handled so it does not re-fire.
+        UvpnState.authPending.observe(this) { extra ->
+            if (extra != null) handleAuthPending(extra)
+        }
+
         handleHeadlessExtras(intent)
     }
 
@@ -193,6 +200,64 @@ class MainActivity : AppCompatActivity() {
                 launchConsent(Pending(name, userEdit.text.toString(), passEdit.text.toString()))
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /**
+     * Handle a server off-band auth request (the raw INFO_PRE payload).
+     * WEB_AUTH/OPEN_URL open the URL in a browser; CR_TEXT prompts for a
+     * code that is sent back via [UvpnNative.crResponse].  Cleared once
+     * handled so the observer does not re-fire on rotation.
+     */
+    private fun handleAuthPending(extra: String) {
+        UvpnState.authPending.value = null
+        when {
+            // WEB_AUTH:<flags>:<url> - the URL is everything after "flags:"
+            extra.startsWith("WEB_AUTH:") ->
+                openUrl(extra.removePrefix("WEB_AUTH:").substringAfter(':', ""))
+            extra.startsWith("OPEN_URL:") ->
+                openUrl(extra.removePrefix("OPEN_URL:"))
+            // CR_TEXT:<flags>:<challenge>
+            extra.startsWith("CR_TEXT:") -> {
+                val body = extra.removePrefix("CR_TEXT:")
+                val flags = body.substringBefore(':', "")
+                val challenge = body.substringAfter(':', "")
+                promptCrText(flags.contains('E'), challenge)
+            }
+        }
+    }
+
+    private fun openUrl(url: String) {
+        if (url.isBlank()) return
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            toast("cannot open $url")
+        }
+    }
+
+    private fun promptCrText(echo: Boolean, challenge: String) {
+        val edit = EditText(this).apply {
+            inputType = if (echo) android.text.InputType.TYPE_CLASS_TEXT
+                else android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+            addView(edit)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Authentication")
+            .setMessage(challenge.ifBlank { "Enter your code" })
+            .setView(box)
+            .setPositiveButton("Submit") { _, _ ->
+                UvpnNative.crResponse(edit.text.toString())
+            }
+            .setNegativeButton("Cancel") { _, _ -> requestDisconnect() }
             .show()
     }
 

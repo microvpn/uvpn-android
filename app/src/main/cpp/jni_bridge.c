@@ -45,12 +45,13 @@
 
 int uvpn_main(int argc, char **argv);
 void uvpn_request_stop(void);
+void uvpn_submit_cr_response(const char *text);
 
 static JavaVM *g_vm;
 static jclass g_cls; /* net.uvpn.android.UvpnNative (global ref) */
 static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
 	g_on_dns_add, g_on_redirect_gw, g_on_configured, g_on_stats,
-	g_on_stopped;
+	g_on_auth_pending, g_on_stopped;
 
 static pthread_t g_thread;
 static int g_running;
@@ -166,6 +167,24 @@ static void cb_stats(uint64_t rx_bytes, uint64_t tx_bytes, uint64_t rx_pkts,
 				     (jlong)tx_pkts);
 }
 
+/* Off-band auth: hand the raw INFO_PRE payload up so the app opens the URL
+ * (WEB_AUTH/OPEN_URL) or prompts for a code (CR_TEXT -> UvpnNative.crResponse).
+ */
+static void cb_auth_pending(const char *peer, const char *extra)
+{
+	JNIEnv *env = jni_env();
+	jstring jpeer = (*env)->NewStringUTF(env, peer);
+	jstring jextra = (*env)->NewStringUTF(env, extra);
+
+	if (jpeer && jextra)
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_auth_pending,
+					     jpeer, jextra);
+	if (jpeer)
+		(*env)->DeleteLocalRef(env, jpeer);
+	if (jextra)
+		(*env)->DeleteLocalRef(env, jextra);
+}
+
 /* The device is recreated per connection (establish()); removals are
  * implicit in closing the fd, so del/link-up events need no Java side.
  */
@@ -202,6 +221,7 @@ static const struct platform_ops jni_ops = {
 	.configured = cb_configured,
 	.stats = cb_stats,
 	.socket_created = cb_socket_created,
+	.auth_pending = cb_auth_pending,
 };
 
 /* ------------------------------------------------------------------ */
@@ -282,6 +302,20 @@ JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_attachTunFd(
 	return dco_userspace_attach_tun_fd(fd);
 }
 
+/* crtext: deliver the code the user typed; uvpn sends it as CR_RESPONSE. */
+JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_crResponse(
+	JNIEnv *env, jclass cls, jstring text)
+{
+	(void)cls;
+
+	const char *s = (*env)->GetStringUTFChars(env, text, NULL);
+
+	if (s) {
+		uvpn_submit_cr_response(s);
+		(*env)->ReleaseStringUTFChars(env, text, s);
+	}
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 {
 	(void)reserved;
@@ -313,11 +347,14 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 	g_on_configured = (*env)->GetStaticMethodID(env, g_cls, "onConfigured",
 						    "()V");
 	g_on_stats = (*env)->GetStaticMethodID(env, g_cls, "onStats", "(JJJJ)V");
+	g_on_auth_pending = (*env)->GetStaticMethodID(
+		env, g_cls, "onAuthPending",
+		"(Ljava/lang/String;Ljava/lang/String;)V");
 	g_on_stopped = (*env)->GetStaticMethodID(env, g_cls, "onStopped",
 						 "()V");
 	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||
 	    !g_on_dns_add || !g_on_redirect_gw || !g_on_configured ||
-	    !g_on_stats || !g_on_stopped)
+	    !g_on_stats || !g_on_auth_pending || !g_on_stopped)
 		return JNI_ERR;
 
 	return JNI_VERSION_1_6;

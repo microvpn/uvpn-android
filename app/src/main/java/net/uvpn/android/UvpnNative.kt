@@ -22,6 +22,13 @@ object UvpnNative {
         fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean)
         fun onConfigured()
         fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long)
+        /**
+         * Server requested off-band auth.  [extra] is the raw INFO_PRE
+         * payload: "WEB_AUTH:<flags>:<url>" / "OPEN_URL:<url>" (open a
+         * browser) or "CR_TEXT:<flags>:<challenge>" (prompt for a code,
+         * then call [crResponse]).
+         */
+        fun onAuthPending(peer: String, extra: String)
         fun onStopped()
     }
 
@@ -35,6 +42,9 @@ object UvpnNative {
     external fun start(configPath: String): Int
     external fun stop()
     external fun attachTunFd(fd: Int): Int
+
+    /** Answer a pending crtext challenge: the plaintext code the user typed. */
+    external fun crResponse(text: String)
 
     // --- called from native (uvpn thread) ---
 
@@ -76,6 +86,11 @@ object UvpnNative {
     @JvmStatic
     fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long) {
         listener?.onStats(rxBytes, txBytes, rxPkts, txPkts)
+    }
+
+    @JvmStatic
+    fun onAuthPending(peer: String, extra: String) {
+        listener?.onAuthPending(peer, extra)
     }
 
     @JvmStatic
