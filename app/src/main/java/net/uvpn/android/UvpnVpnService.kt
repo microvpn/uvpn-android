@@ -248,6 +248,22 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private fun postActive() {
         UvpnState.activeProfiles.postValue(active.map { it.name })
+        rebuildServerInfos()
+    }
+
+    /**
+     * Publish one Connection-info section per active profile, in join order:
+     * a server appears the moment its connection is started (a "pending"
+     * entry with no address/routes yet) so the user can see and stop it before
+     * it completes; its real pushed config fills in when onServerInfo arrives.
+     */
+    private fun rebuildServerInfos() {
+        val byProfile = serverInfo.values.associateBy { it.profile }
+        UvpnState.serverInfos.postValue(active.map { p ->
+            byProfile[p.name] ?: UvpnState.ServerInfo(
+                ConfigMerge.remoteLabel(p.config) ?: p.name, p.name,
+                emptyList(), emptyList(), emptyList())
+        })
     }
 
     /**
@@ -322,11 +338,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         val gone = active.removeAt(idx)
         val label = ConfigMerge.remoteLabel(gone.config)
         // Forget the gone server's reported info + DNS (no native dns_del), in
-        // that order so its DNS is read before the entry is dropped.
+        // that order so its DNS is read before the entry is dropped.  postActive()
+        // below republishes the sections from the shrunk active set.
         val goneDns = label?.let { serverInfo[it]?.dns }.orEmpty()
         synchronized(dnsServers) { dnsServers.removeAll(goneDns.toSet()) }
         label?.let { serverInfo.remove(it) }
-        UvpnState.serverInfos.postValue(serverInfo.values.toList())
 
         val merged = ConfigMerge.buildMergedConfig(active, filesDir, sessionCreds)
         val stale = credFiles - merged.credFiles.toSet()
@@ -442,10 +458,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     override fun onServerInfo(server: String, addr: String, routes: String, dns: String) {
         fun toks(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        // Keyed by server label, join order preserved: one UI section per server.
+        // Keyed by server label; rebuildServerInfos() renders the active set in
+        // join order, replacing this server's pending entry with the real one.
         serverInfo[server] = UvpnState.ServerInfo(
             server, profileForServer(server), toks(addr), toks(routes), toks(dns))
-        UvpnState.serverInfos.postValue(serverInfo.values.toList())
+        rebuildServerInfos()
     }
 
     /** The active profile whose remote is @server (native "host:port", v6
