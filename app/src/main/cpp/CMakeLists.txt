@@ -45,6 +45,7 @@ add_library(uvpn SHARED
     ${UVPN_ROOT}/src/crypto.c
     ${UVPN_ROOT}/src/rawkey.c
     ${UVPN_ROOT}/src/session.c
+    ${UVPN_ROOT}/src/transport.c
     ${UVPN_ROOT}/src/log.c)
 
 target_include_directories(uvpn PRIVATE
