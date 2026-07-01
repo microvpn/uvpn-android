@@ -32,6 +32,12 @@ class ControlReceiver : BroadcastReceiver() {
                     ?.let { svc.putExtra(UvpnVpnService.EXTRA_PROFILE, it) }
                 context.startForegroundService(svc)
             }
+            UvpnVpnService.ACTION_ADD -> {
+                svc.action = UvpnVpnService.ACTION_ADD
+                intent.getStringExtra(UvpnVpnService.EXTRA_PROFILE)
+                    ?.let { svc.putExtra(UvpnVpnService.EXTRA_PROFILE, it) }
+                context.startForegroundService(svc)
+            }
             UvpnVpnService.ACTION_DISCONNECT -> {
                 svc.action = UvpnVpnService.ACTION_DISCONNECT
                 context.startService(svc)

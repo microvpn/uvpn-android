@@ -42,6 +42,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     companion object {
         const val ACTION_CONNECT = "net.uvpn.android.CONNECT"
+        const val ACTION_ADD = "net.uvpn.android.ADD" // add a server to the live session
         const val ACTION_DISCONNECT = "net.uvpn.android.DISCONNECT"
         const val EXTRA_CONFIG = "config"        // raw profile text
         const val EXTRA_PROFILE = "profile"      // name in the ProfileStore
@@ -50,6 +51,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         private const val TAG = "UvpnService"
         private const val CHANNEL = "uvpn"
         private const val MTU = 1416 // mirrors the native data plane
+        private const val MAX_SERVERS = 16 // uvpn MAX_REMOTES
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -71,6 +73,15 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private var trafficSeen = false
     private var currentConfig: String? = null // config the running engine uses
     private var pendingConfig: String? = null  // config to (re)start on next stop
+
+    // Multi-server: the profiles joined into the live session, the global
+    // credentials it uses (if any), the per-connection cred files written for
+    // the merged config, and the last tun config we established (to avoid
+    // re-establishing on every per-session onConfigured re-fire).
+    private val active = mutableListOf<ConfigMerge.ActiveProfile>()
+    private var sessionCreds: Pair<String, String>? = null
+    private var credFiles: List<File> = emptyList()
+    private var lastEstablishedKey: String? = null
 
     // stats: convert the engine's cumulative counters into rates
     private var lastRxBytes = 0L
@@ -120,8 +131,18 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 val pass = intent.getStringExtra(EXTRA_PASSWORD)
                 pendingCredentials =
                     if (user != null && pass != null) user to pass else null
+                // Fresh session: this profile is the sole active server (added
+                // servers append to this list); its creds become the session's.
+                active.clear()
+                active.add(ConfigMerge.ActiveProfile(profileName ?: "profile", config))
+                sessionCreds = pendingCredentials
                 startForeground(1, buildNotification("Connecting…"))
                 connect(config)
+                return START_STICKY
+            }
+            ACTION_ADD -> {
+                val name = intent.getStringExtra(EXTRA_PROFILE)
+                if (name != null) addProfile(name)
                 return START_STICKY
             }
             else -> {
@@ -133,6 +154,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     return START_NOT_STICKY
                 }
                 profileName = store.lastUsed
+                active.clear()
+                active.add(ConfigMerge.ActiveProfile(profileName ?: "profile", config))
+                sessionCreds = null
                 startForeground(1, buildNotification("Connecting… (always-on)"))
                 connect(config)
                 return START_STICKY
@@ -177,6 +201,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         addrs.clear(); routes.clear(); dnsServers.clear()
         redirectGw4 = false; redirectGw6 = false
         established = false
+        lastEstablishedKey = null
+        connectedSinceMs = 0L
         trafficSeen = false
         lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
         UvpnNative.listener = this
@@ -203,6 +229,64 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             return
         }
         engineRunning = true
+        postActive()
+    }
+
+    private fun postActive() {
+        UvpnState.activeProfiles.postValue(active.map { it.name })
+    }
+
+    /**
+     * Add a profile's server to the RUNNING session without disconnecting:
+     * validate it can be merged, append it, rewrite uvpn.conf as a merged
+     * multi-`<connection>` config, and reload.  The running servers keep
+     * their sessions (apply_reload matches them by host:port); the new one
+     * connects.  Rejected (with a user message) when it cannot be merged.
+     */
+    private fun addProfile(name: String) {
+        val cfg = ProfileStore(this).get(name) ?: run {
+            UvpnState.transientMessage.postValue("profile not found"); return
+        }
+        if (!engineRunning) { // nothing running: a plain connect
+            active.clear()
+            active.add(ConfigMerge.ActiveProfile(name, cfg))
+            sessionCreds = null
+            profileName = name
+            startForeground(1, buildNotification("Connecting…"))
+            connect(cfg)
+            return
+        }
+        val label = ConfigMerge.remoteLabel(cfg)
+        if (active.any { ConfigMerge.remoteLabel(it.config) == label }) {
+            UvpnState.transientMessage.postValue("$label is already connected")
+            return
+        }
+        if (active.size >= MAX_SERVERS) {
+            UvpnState.transientMessage.postValue("too many servers in one session")
+            return
+        }
+        try {
+            active.forEach { ConfigMerge.checkMergeable(it.config) }
+            ConfigMerge.checkMergeable(cfg)
+        } catch (e: ConfigMerge.RejectException) {
+            UvpnState.transientMessage.postValue("Can't add \"$name\": ${e.message}")
+            return
+        }
+
+        active.add(ConfigMerge.ActiveProfile(name, cfg))
+        val merged = ConfigMerge.buildMergedConfig(active, filesDir, sessionCreds)
+        credFiles = merged.credFiles
+        currentConfig = merged.config
+        remote = remotesLabel(merged.config)
+        File(filesDir, "uvpn.conf").writeText(merged.config)
+        log("uvpn: adding server $label to the session")
+        UvpnNative.reload()
+        postActive()
+    }
+
+    private fun deleteCredFiles() {
+        credFiles.forEach { runCatching { it.delete() } }
+        credFiles = emptyList()
     }
 
     private fun disconnect() {
@@ -243,6 +327,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             }, 1000)
             return
         }
+        // Full stop: the session is gone; drop its per-connection cred files.
+        deleteCredFiles()
+        active.clear()
         UvpnNative.listener = null
         handler.post { finishService() }
     }
@@ -293,8 +380,13 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     }
 
     override fun onConfigured() {
-        // One-shot from the engine: everything a Builder needs is known.
-        if (established) return
+        // Fired once PER SESSION by the engine.  With several servers joined,
+        // it fires again as each new server reports its address/routes, so we
+        // (re-)establish the tun with the UNION whenever that set GROWS.
+        //
+        // IMPORTANT: this runs on the uvpn poll thread — the SAME thread that
+        // reads/writes the tun fd and runs apply_reload — so the fd swap below
+        // cannot race tun I/O.  It MUST stay on this thread.
         val addrSnap = synchronized(addrs) { addrs.toList() }
         val routeSnap = synchronized(routes) { routes.toList() }
         val dnsSnap = synchronized(dnsServers) { dnsServers.toList() }
@@ -302,11 +394,43 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             log("uvpn: configured without an address, ignoring")
             return
         }
+        // Re-establish only when the tun config actually changed (a new
+        // server grew the union); ignore per-session re-fires (renegotiation).
+        val key = (addrSnap.map { "a${it.first}/${it.second}" }.sorted() +
+                   routeSnap.map { "r${it.first}/${it.second}" }.sorted() +
+                   dnsSnap.map { "d$it" }.sorted() +
+                   listOf("g4=$redirectGw4", "g6=$redirectGw6")).joinToString("|")
+        if (key == lastEstablishedKey) return
+
         val builder = Builder().setSession("uvpn").setMtu(MTU)
-        addrSnap.forEach { (a, plen) -> builder.addAddress(a, plen) }
+        val routeLabels = mutableListOf<String>()
+        // The VpnService device carries a SINGLE address per family (the first
+        // assigned): Android's Builder cannot set a per-route source, so with
+        // several servers the OS would source all off-subnet traffic from the
+        // first address and the other servers would drop it.  Keep that one
+        // canonical address and route every other server's subnet into the tun
+        // instead — the native data plane source-NATs it to that server's own
+        // assigned address (dco_peer_set_snat), which is why the native side
+        // designates the SAME first-assigned address as canonical.
+        var keptV4 = false
+        var keptV6 = false
+        addrSnap.forEach { (a, plen) ->
+            val v6 = a.contains(":")
+            if ((v6 && !keptV6) || (!v6 && !keptV4)) {
+                builder.addAddress(a, plen)
+                if (v6) keptV6 = true else keptV4 = true
+            } else {
+                try {
+                    val net = maskedNetwork(a, plen)
+                    builder.addRoute(net, plen)
+                    routeLabels.add("$net/$plen")
+                } catch (e: Exception) {
+                    log("uvpn: could not route added server subnet $a/$plen: $e")
+                }
+            }
+        }
         val haveV4 = addrSnap.any { !it.first.contains(":") }
         val haveV6 = addrSnap.any { it.first.contains(":") }
-        val routeLabels = mutableListOf<String>()
         // redirect-gateway: default route per requested family (server may
         // push e.g. "!ipv4 ipv6"), gated on having that family's address
         val redirect4 = redirectGw4 && haveV4
@@ -341,26 +465,36 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
         underlyingNetwork?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         try {
+            // Re-establishing supersedes the previous tun with the union.  Do
+            // establish() -> attachTunFd back-to-back (nothing between) so the
+            // window where udco still holds the old fd is minimal; udco closes
+            // the old fd inside attachTunFd, and the peers (keyed by
+            // socket+peer-id, not the tun fd) survive the swap.
             val pfd = builder.establish() ?: run {
                 log("uvpn: establish() returned null (revoked?)")
                 return
             }
-            tunInterface = pfd
             val rc = UvpnNative.attachTunFd(pfd.detachFd())
-            if (rc == 0) {
-                established = true
-                connectedSinceMs = System.currentTimeMillis()
-                val al = addrSnap.map { "${it.first}/${it.second}" }
-                log("uvpn: tun established and attached (${al.joinToString(" ")}" +
-                    ", routes ${routeLabels.joinToString(" ")}" +
-                    (if (dnsSnap.isNotEmpty()) ", dns ${dnsSnap.joinToString(" ")}" else "") + ")")
-                UvpnState.info.postValue(
-                    UvpnState.ConnInfo(al, routeLabels, dnsSnap, remote, connectedSinceMs)
-                )
-                setState(State.CONNECTED, al.joinToString(" "))
-            } else {
+            if (rc != 0) {
                 log("uvpn: attachTunFd failed: $rc")
+                pfd.close() // not handed to udco; keep the old interface
+                return
             }
+            val old = tunInterface
+            tunInterface = pfd // already detached; its close() is a no-op
+            lastEstablishedKey = key
+            old?.close()
+            val firstTime = !established
+            established = true
+            if (connectedSinceMs == 0L) connectedSinceMs = System.currentTimeMillis()
+            val al = addrSnap.map { "${it.first}/${it.second}" }
+            log("uvpn: tun ${if (firstTime) "established" else "re-established"} and attached (" +
+                "${al.joinToString(" ")}, routes ${routeLabels.joinToString(" ")}" +
+                (if (dnsSnap.isNotEmpty()) ", dns ${dnsSnap.joinToString(" ")}" else "") + ")")
+            UvpnState.info.postValue(
+                UvpnState.ConnInfo(al, routeLabels, dnsSnap, remote, connectedSinceMs)
+            )
+            setState(State.CONNECTED, al.joinToString(" "))
         } catch (e: Exception) {
             log("uvpn: establish failed: $e")
         }
@@ -459,6 +593,23 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private fun log(line: String) {
         Log.i(TAG, line)
         UvpnState.appendLog(line)
+    }
+
+    /** The @prefix-bit network of @addr (host bits zeroed), as VpnService's
+     *  addRoute() requires a proper network address. */
+    private fun maskedNetwork(addr: String, prefix: Int): String {
+        val b = java.net.InetAddress.getByName(addr).address
+        val full = prefix / 8
+        val rem = prefix % 8
+        for (i in b.indices) {
+            when {
+                i < full -> {}
+                i == full && rem != 0 ->
+                    b[i] = (b[i].toInt() and (0xFF shl (8 - rem))).toByte()
+                else -> b[i] = 0
+            }
+        }
+        return java.net.InetAddress.getByAddress(b).hostAddress!!
     }
 
     private fun buildNotification(text: String): Notification {
