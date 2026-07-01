@@ -214,10 +214,10 @@ done
 echo "[ms-e2e] Tun re-established with BOTH addresses (10.99.0.2 + 10.98.0.2)."
 
 # --- data plane to BOTH servers ----------------------------------------- #
-# The tun carries a SINGLE address (10.99.0.2, server 1's), so every packet is
-# sourced from it; server 2 and the behind-networks are off that subnet and are
-# reachable only because the native data plane rewrites the source to each
-# server's own assigned address (dco_peer_set_snat).
+# The tun carries a single FIXED placeholder source address; every server's
+# traffic is source-NAT'd from it to that server's own assigned address
+# (dco_peer_set_snat), so both servers (and their behind-networks) are
+# reachable and all servers are symmetric.
 dp_ping() { "$ADB" shell "ping -c3 -W2 $1" >/dev/null 2>&1; }
 
 dp_ping 10.99.0.1 \
@@ -232,6 +232,40 @@ echo "[ms-e2e] Network behind server 1 reachable."
 dp_ping 172.16.99.1 \
     || { echo "[ms-e2e] ERROR: network behind server 2 (172.16.99.1) unreachable — source-NAT broken"; exit 1; }
 echo "[ms-e2e] Network behind server 2 reachable (added server, source-NAT off-subnet)."
+
+# --- remove the PRIMARY server (A) live; B must survive ----------------- #
+# The fixed-placeholder source-NAT makes all servers symmetric, so even the
+# first-joined can be dropped without disturbing the rest.
+echo "[ms-e2e] Removing the primary server (profile A) from the session..."
+"$ADB" logcat -c || true
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.REMOVE --es profile A >/dev/null
+
+deadline=$(( $(date +%s) + 20 ))
+until "$ADB" logcat -d 2>/dev/null | grep -q "reload: removing"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: server 1 was not removed"; exit 1; }
+    sleep 2
+done
+[ "$(grep -c "Peer Connection Initiated" "$S2_LOG")" = 1 ] \
+    || { echo "[ms-e2e] ERROR: server 2 bounced while removing server 1"; exit 1; }
+
+deadline=$(( $(date +%s) + 20 ))
+until "$ADB" logcat -d 2>/dev/null | grep "tun re-established" | tail -1 | grep -q "10.98.0.2"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: tun not re-established after removal"; exit 1; }
+    sleep 2
+done
+"$ADB" logcat -d | grep "tun re-established" | tail -1 | grep -q "10.99.0.2" \
+    && { echo "[ms-e2e] ERROR: removed server 1 address still on the tun"; exit 1; } || true
+echo "[ms-e2e] Tun re-established without server 1, keeping server 2."
+
+dp_ping 10.98.0.1 \
+    || { echo "[ms-e2e] ERROR: server 2 gateway unreachable after removing the primary"; exit 1; }
+dp_ping 172.16.99.1 \
+    || { echo "[ms-e2e] ERROR: behind server 2 unreachable after removing the primary"; exit 1; }
+echo "[ms-e2e] Server 2 still fully reachable after removing the primary."
+# (Server 1's routes are gone from the tun per the re-establish log above; a
+# ping probe is not conclusive here since slirp reaches the namespace's
+# 10.99.0.1 without the VPN — the on-device test verifies unreachability.)
 
 # --- disconnect (whole session) ----------------------------------------- #
 echo "[ms-e2e] Disconnecting the whole session..."
