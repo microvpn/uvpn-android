@@ -45,6 +45,7 @@
 
 int uvpn_main(int argc, char **argv);
 void uvpn_request_stop(void);
+void uvpn_request_reload(void);
 void uvpn_submit_cr_response(const char *text);
 
 static JavaVM *g_vm;
@@ -152,6 +153,11 @@ static void cb_configured(const char *ifname)
 {
 	(void)ifname;
 
+	/* Runs on the uvpn poll thread.  The Java onConfigured() re-establishes
+	 * the tun and calls attachTunFd() synchronously on THIS thread (no
+	 * marshalling), so the tun-fd swap does not race the tun I/O.  Keep it
+	 * that way: do not move onConfigured's native calls to another thread.
+	 */
 	JNIEnv *env = jni_env();
 
 	(*env)->CallStaticVoidMethod(env, g_cls, g_on_configured);
@@ -292,6 +298,18 @@ JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_stop(JNIEnv *env,
 	(void)env;
 	(void)cls;
 	uvpn_request_stop();
+}
+
+/* Ask the running engine to re-read its config file and reconcile the server
+ * set (add/remove remotes) without disturbing unchanged sessions.  The
+ * service rewrites uvpn.conf first (a merged multi-<connection> config).
+ */
+JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_reload(JNIEnv *env,
+							       jclass cls)
+{
+	(void)env;
+	(void)cls;
+	uvpn_request_reload();
 }
 
 JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_attachTunFd(

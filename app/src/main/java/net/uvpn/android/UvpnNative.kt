@@ -41,6 +41,10 @@ object UvpnNative {
 
     external fun start(configPath: String): Int
     external fun stop()
+
+    /** Re-read the config file and reconcile the server set (add/remove
+     *  remotes) without dropping unchanged sessions. */
+    external fun reload()
     external fun attachTunFd(fd: Int): Int
 
     /** Answer a pending crtext challenge: the plaintext code the user typed. */
