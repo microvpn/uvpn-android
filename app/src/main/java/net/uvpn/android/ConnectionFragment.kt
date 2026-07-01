@@ -44,6 +44,7 @@ class ConnectionFragment : Fragment() {
         UvpnState.state.observe(viewLifecycleOwner) { render() }
         UvpnState.stateDetail.observe(viewLifecycleOwner) { render() }
         UvpnState.selectedProfile.observe(viewLifecycleOwner) { render() }
+        UvpnState.activeProfiles.observe(viewLifecycleOwner) { render() }
         UvpnState.info.observe(viewLifecycleOwner) { renderInfo(it) }
         UvpnState.stats.observe(viewLifecycleOwner) { renderStats(it) }
         render()
@@ -70,10 +71,17 @@ class ConnectionFragment : Fragment() {
             shape = GradientDrawable.OVAL; setColor(color)
         }
 
-        b.profileLabel.text =
-            UvpnState.selectedProfile.value?.let { "Profile: $it" } ?: "No profile selected"
-
+        // While a session is up, list every joined profile (a multi-profile
+        // session has more than one); otherwise show the selected profile.
+        val active = UvpnState.activeProfiles.value.orEmpty()
         val connected = state != UvpnVpnService.State.DISCONNECTED
+        b.profileLabel.text = when {
+            connected && active.size > 1 -> "Profiles: ${active.joinToString(", ")}"
+            connected && active.size == 1 -> "Profile: ${active[0]}"
+            else -> UvpnState.selectedProfile.value?.let { "Profile: $it" }
+                ?: "No profile selected"
+        }
+
         b.connectButton.text = if (connected)
             getString(R.string.disconnect) else getString(R.string.connect)
         b.connectButton.isEnabled =
@@ -89,8 +97,9 @@ class ConnectionFragment : Fragment() {
         }
         b.infoEmpty.visibility = View.GONE
         b.infoTable.visibility = View.VISIBLE
-        b.infoRowServer.visibility = if (info.remote != null) View.VISIBLE else View.GONE
-        b.infoServer.text = info.remote ?: ""
+        b.infoRowServer.visibility = if (info.servers.isNotEmpty()) View.VISIBLE else View.GONE
+        b.infoServerLabel.text = if (info.servers.size > 1) "Servers" else "Server"
+        b.infoServer.text = info.servers.joinToString("\n")
         b.infoAddr.text = info.addresses.joinToString(", ")
         b.infoRoutes.text = if (info.routes.isEmpty()) "—" else info.routes.joinToString(", ")
         b.infoDns.text = if (info.dns.isEmpty()) "—" else info.dns.joinToString(", ")

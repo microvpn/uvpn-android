@@ -26,7 +26,7 @@ object UvpnState {
         val addresses: List<String>,
         val routes: List<String>,
         val dns: List<String>,
-        val remote: String?,
+        val servers: List<String>, // every joined server (all <connection>s)
         val connectedSinceMs: Long,
     )
 

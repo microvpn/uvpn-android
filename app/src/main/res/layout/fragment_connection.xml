@@ -93,7 +93,7 @@
                     android:visibility="gone">
 
                     <TableRow android:id="@+id/info_row_server">
-                        <TextView style="@style/InfoLabel" android:text="Server" />
+                        <TextView android:id="@+id/info_server_label" style="@style/InfoLabel" android:text="Server" />
                         <TextView style="@style/InfoColon" android:text=":" />
                         <TextView android:id="@+id/info_server" style="@style/InfoValue" />
                     </TableRow>

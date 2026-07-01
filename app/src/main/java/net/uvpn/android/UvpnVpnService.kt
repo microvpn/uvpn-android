@@ -68,7 +68,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private var currentState = State.DISCONNECTED
     private var profileName: String? = null // for the notification title
-    private var remote: String? = null
     private var connectedSinceMs = 0L
     private var trafficSeen = false
     private var currentConfig: String? = null // config the running engine uses
@@ -197,7 +196,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private fun startEngine(config: String) {
         currentConfig = config
-        remote = remotesLabel(config)
         addrs.clear(); routes.clear(); dnsServers.clear()
         redirectGw4 = false; redirectGw6 = false
         established = false
@@ -277,7 +275,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         val merged = ConfigMerge.buildMergedConfig(active, filesDir, sessionCreds)
         credFiles = merged.credFiles
         currentConfig = merged.config
-        remote = remotesLabel(merged.config)
         File(filesDir, "uvpn.conf").writeText(merged.config)
         log("uvpn: adding server $label to the session")
         UvpnNative.reload()
@@ -492,7 +489,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 "${al.joinToString(" ")}, routes ${routeLabels.joinToString(" ")}" +
                 (if (dnsSnap.isNotEmpty()) ", dns ${dnsSnap.joinToString(" ")}" else "") + ")")
             UvpnState.info.postValue(
-                UvpnState.ConnInfo(al, routeLabels, dnsSnap, remote, connectedSinceMs)
+                UvpnState.ConnInfo(al, routeLabels, dnsSnap,
+                                   remotes(currentConfig.orEmpty()), connectedSinceMs)
             )
             setState(State.CONNECTED, al.joinToString(" "))
         } catch (e: Exception) {
