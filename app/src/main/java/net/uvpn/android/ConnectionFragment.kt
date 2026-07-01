@@ -11,11 +11,13 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import net.uvpn.android.databinding.FragmentConnectionBinding
+import net.uvpn.android.databinding.ItemServerInfoBinding
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** The Connection tab: status, the connect/disconnect action, an info card
- *  (remote, assigned IP, routes, DNS, uptime) and a live statistics card. */
+ *  (one section per connected server: its pushed IP, routes, DNS; plus
+ *  session uptime) and a live statistics card. */
 class ConnectionFragment : Fragment() {
 
     private var _b: FragmentConnectionBinding? = null
@@ -45,10 +47,11 @@ class ConnectionFragment : Fragment() {
         UvpnState.stateDetail.observe(viewLifecycleOwner) { render() }
         UvpnState.selectedProfile.observe(viewLifecycleOwner) { render() }
         UvpnState.activeProfiles.observe(viewLifecycleOwner) { render() }
-        UvpnState.info.observe(viewLifecycleOwner) { renderInfo(it) }
+        UvpnState.info.observe(viewLifecycleOwner) { renderInfo() }
+        UvpnState.serverInfos.observe(viewLifecycleOwner) { renderInfo() }
         UvpnState.stats.observe(viewLifecycleOwner) { renderStats(it) }
         render()
-        renderInfo(UvpnState.info.value)
+        renderInfo()
         renderStats(UvpnState.stats.value)
     }
 
@@ -88,22 +91,38 @@ class ConnectionFragment : Fragment() {
             connected || UvpnState.selectedProfile.value != null
     }
 
-    private fun renderInfo(info: UvpnState.ConnInfo?) {
+    private fun renderInfo() {
         ticker.removeCallbacksAndMessages(null)
-        if (info == null) {
+        val servers = UvpnState.serverInfos.value.orEmpty()
+        val info = UvpnState.info.value
+        if (servers.isEmpty()) {
             b.infoEmpty.visibility = View.VISIBLE
-            b.infoTable.visibility = View.GONE
+            b.infoSections.visibility = View.GONE
+            b.infoUptimeTable.visibility = View.GONE
+            b.infoSections.removeAllViews()
             return
         }
         b.infoEmpty.visibility = View.GONE
-        b.infoTable.visibility = View.VISIBLE
-        b.infoRowServer.visibility = if (info.servers.isNotEmpty()) View.VISIBLE else View.GONE
-        b.infoServerLabel.text = if (info.servers.size > 1) "Servers" else "Server"
-        b.infoServer.text = info.servers.joinToString("\n")
-        b.infoAddr.text = info.addresses.joinToString(", ")
-        b.infoRoutes.text = if (info.routes.isEmpty()) "—" else info.routes.joinToString(", ")
-        b.infoDns.text = if (info.dns.isEmpty()) "—" else info.dns.joinToString(", ")
-        // refresh only the uptime every second until info changes / view dies
+        b.infoSections.visibility = View.VISIBLE
+
+        // one section per connected server, showing what it pushed
+        b.infoSections.removeAllViews()
+        val inflater = LayoutInflater.from(requireContext())
+        for (s in servers) {
+            val row = ItemServerInfoBinding.inflate(inflater, b.infoSections, false)
+            row.siServer.text = s.server
+            row.siAddr.text = s.addresses.joinIfAny()
+            row.siRoutes.text = s.routes.joinIfAny()
+            row.siDns.text = s.dns.joinIfAny()
+            b.infoSections.addView(row.root)
+        }
+
+        // session uptime, ticking every second until the info changes / view dies
+        if (info == null) {
+            b.infoUptimeTable.visibility = View.GONE
+            return
+        }
+        b.infoUptimeTable.visibility = View.VISIBLE
         ticker.post(object : Runnable {
             override fun run() {
                 if (_b == null || UvpnState.info.value !== info) return
@@ -116,6 +135,8 @@ class ConnectionFragment : Fragment() {
             }
         })
     }
+
+    private fun List<String>.joinIfAny() = if (isEmpty()) "—" else joinToString(", ")
 
     private fun renderStats(st: UvpnState.Stats?) {
         if (st == null) {

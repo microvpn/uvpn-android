@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- One connected server's pushed config (a section in the Connection info card) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:layout_marginBottom="12dp">
+
+    <TextView
+        android:id="@+id/si_server"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textStyle="bold"
+        android:textColor="@color/brand"
+        android:layout_marginBottom="2dp" />
+
+    <TableLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:stretchColumns="2"
+        android:shrinkColumns="2">
+
+        <TableRow>
+            <TextView style="@style/InfoLabel" android:text="VPN IP" />
+            <TextView style="@style/InfoColon" android:text=":" />
+            <TextView android:id="@+id/si_addr" style="@style/InfoValue" />
+        </TableRow>
+
+        <TableRow>
+            <TextView style="@style/InfoLabel" android:text="Routes" />
+            <TextView style="@style/InfoColon" android:text=":" />
+            <TextView android:id="@+id/si_routes" style="@style/InfoValue" />
+        </TableRow>
+
+        <TableRow>
+            <TextView style="@style/InfoLabel" android:text="DNS" />
+            <TextView style="@style/InfoColon" android:text=":" />
+            <TextView android:id="@+id/si_dns" style="@style/InfoValue" />
+        </TableRow>
+    </TableLayout>
+</LinearLayout>

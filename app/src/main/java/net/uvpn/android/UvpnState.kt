@@ -30,10 +30,20 @@ object UvpnState {
         val connectedSinceMs: Long,
     )
 
+    /** What one connected server pushed (its own section in the UI). */
+    data class ServerInfo(
+        val server: String,
+        val addresses: List<String>,
+        val routes: List<String>,
+        val dns: List<String>,
+    )
+
     val state = MutableLiveData(UvpnVpnService.State.DISCONNECTED)
     val stateDetail = MutableLiveData("")
     val stats = MutableLiveData<Stats?>(null)
     val info = MutableLiveData<ConnInfo?>(null)
+    // One entry per connected server, in join order (empty when disconnected).
+    val serverInfos = MutableLiveData<List<ServerInfo>>(emptyList())
     val selectedProfile = MutableLiveData<String?>(null)
 
     // Off-band auth request: the raw INFO_PRE payload from the server
@@ -76,6 +86,7 @@ object UvpnState {
         if (s == UvpnVpnService.State.DISCONNECTED) {
             stats.postValue(null)
             info.postValue(null)
+            serverInfos.postValue(emptyList())
             authPending.postValue(null)
             activeProfiles.postValue(emptyList())
         }

@@ -21,6 +21,9 @@ object UvpnNative {
         fun onDnsAdd(addr: String)
         fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean)
         fun onConfigured()
+        /** One server's pushed config (space-separated tokens), so the UI can
+         *  show a section per connected server. */
+        fun onServerInfo(server: String, addr: String, routes: String, dns: String)
         fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long)
         /**
          * Server requested off-band auth.  [extra] is the raw INFO_PRE
@@ -85,6 +88,11 @@ object UvpnNative {
     @JvmStatic
     fun onConfigured() {
         listener?.onConfigured()
+    }
+
+    @JvmStatic
+    fun onServerInfo(server: String, addr: String, routes: String, dns: String) {
+        listener?.onServerInfo(server, addr, routes, dns)
     }
 
     @JvmStatic

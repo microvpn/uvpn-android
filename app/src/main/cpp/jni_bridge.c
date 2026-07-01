@@ -51,8 +51,8 @@ void uvpn_submit_cr_response(const char *text);
 static JavaVM *g_vm;
 static jclass g_cls; /* net.uvpn.android.UvpnNative (global ref) */
 static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
-	g_on_dns_add, g_on_redirect_gw, g_on_configured, g_on_stats,
-	g_on_auth_pending, g_on_stopped;
+	g_on_dns_add, g_on_redirect_gw, g_on_configured, g_on_server_info,
+	g_on_stats, g_on_auth_pending, g_on_stopped;
 
 static pthread_t g_thread;
 static int g_running;
@@ -163,6 +163,28 @@ static void cb_configured(const char *ifname)
 	(*env)->CallStaticVoidMethod(env, g_cls, g_on_configured);
 }
 
+static void cb_server_info(const char *server, const char *addr,
+			   const char *routes, const char *dns)
+{
+	JNIEnv *env = jni_env();
+	jstring jserver = (*env)->NewStringUTF(env, server);
+	jstring jaddr = (*env)->NewStringUTF(env, addr);
+	jstring jroutes = (*env)->NewStringUTF(env, routes);
+	jstring jdns = (*env)->NewStringUTF(env, dns);
+
+	if (jserver && jaddr && jroutes && jdns)
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_server_info,
+					     jserver, jaddr, jroutes, jdns);
+	if (jserver)
+		(*env)->DeleteLocalRef(env, jserver);
+	if (jaddr)
+		(*env)->DeleteLocalRef(env, jaddr);
+	if (jroutes)
+		(*env)->DeleteLocalRef(env, jroutes);
+	if (jdns)
+		(*env)->DeleteLocalRef(env, jdns);
+}
+
 static void cb_stats(uint64_t rx_bytes, uint64_t tx_bytes, uint64_t rx_pkts,
 		     uint64_t tx_pkts)
 {
@@ -225,6 +247,7 @@ static const struct platform_ops jni_ops = {
 	.dns_add = cb_dns_add,
 	.redirect_gateway = cb_redirect_gateway,
 	.configured = cb_configured,
+	.server_info = cb_server_info,
 	.stats = cb_stats,
 	.socket_created = cb_socket_created,
 	.auth_pending = cb_auth_pending,
@@ -364,6 +387,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 		env, g_cls, "onRedirectGateway", "(ZZ)V");
 	g_on_configured = (*env)->GetStaticMethodID(env, g_cls, "onConfigured",
 						    "()V");
+	g_on_server_info = (*env)->GetStaticMethodID(
+		env, g_cls, "onServerInfo",
+		"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
 	g_on_stats = (*env)->GetStaticMethodID(env, g_cls, "onStats", "(JJJJ)V");
 	g_on_auth_pending = (*env)->GetStaticMethodID(
 		env, g_cls, "onAuthPending",
@@ -372,7 +398,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 						 "()V");
 	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||
 	    !g_on_dns_add || !g_on_redirect_gw || !g_on_configured ||
-	    !g_on_stats || !g_on_auth_pending || !g_on_stopped)
+	    !g_on_server_info || !g_on_stats || !g_on_auth_pending ||
+	    !g_on_stopped)
 		return JNI_ERR;
 
 	return JNI_VERSION_1_6;

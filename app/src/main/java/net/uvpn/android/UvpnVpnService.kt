@@ -81,6 +81,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private var sessionCreds: Pair<String, String>? = null
     private var credFiles: List<File> = emptyList()
     private var lastEstablishedKey: String? = null
+    // What each connected server pushed, keyed by its label, in join order.
+    private val serverInfo = LinkedHashMap<String, UvpnState.ServerInfo>()
 
     // stats: convert the engine's cumulative counters into rates
     private var lastRxBytes = 0L
@@ -200,6 +202,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         redirectGw4 = false; redirectGw6 = false
         established = false
         lastEstablishedKey = null
+        serverInfo.clear()
+        UvpnState.serverInfos.postValue(emptyList())
         connectedSinceMs = 0L
         trafficSeen = false
         lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
@@ -374,6 +378,14 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         // (WEB_AUTH/OPEN_URL) or prompts for a code (CR_TEXT -> crResponse).
         log("uvpn: off-band authentication required: $extra")
         UvpnState.authPending.postValue(extra)
+    }
+
+    override fun onServerInfo(server: String, addr: String, routes: String, dns: String) {
+        fun toks(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        // Keyed by server label, join order preserved: one UI section per server.
+        serverInfo[server] =
+            UvpnState.ServerInfo(server, toks(addr), toks(routes), toks(dns))
+        UvpnState.serverInfos.postValue(serverInfo.values.toList())
     }
 
     override fun onConfigured() {
