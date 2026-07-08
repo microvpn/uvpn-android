@@ -6,11 +6,11 @@
  *
  *   start(configPath)  spawn a thread running uvpn_main() in managed-tun
  *                      mode: userspace-only libdco, deferred tun
- *                      (dco_userspace_defer_tun()), platform_ops and the
+ *                      (ldco_userspace_defer_tun()), platform_ops and the
  *                      log sink wired to Java callbacks
  *   stop()             uvpn_request_stop() — the loop exits cleanly,
  *                      sessions send the EXIT notify, callbacks stop
- *   attachTunFd(fd)    dco_userspace_attach_tun_fd() — called by the
+ *   attachTunFd(fd)    ldco_userspace_attach_tun_fd() — called by the
  *                      service with VpnService.establish().detachFd()
  *
  * Callbacks up into UvpnNative (all static methods):
@@ -317,7 +317,7 @@ JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_start(
 	platform_set_ops(&jni_ops);
 	log_set_sink(cb_log, NULL);
 	setenv("LIBDCO_BACKEND", "userspace", 1);
-	dco_userspace_defer_tun();
+	ldco_userspace_defer_tun();
 
 	g_running = 1;
 	if (pthread_create(&g_thread, NULL, uvpn_thread, NULL) != 0) {
@@ -355,7 +355,7 @@ JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_attachTunFd(
 {
 	(void)env;
 	(void)cls;
-	return dco_userspace_attach_tun_fd(fd);
+	return ldco_userspace_attach_tun_fd(fd);
 }
 
 /* crtext: deliver the code the user typed; uvpn sends it as CR_RESPONSE. */
