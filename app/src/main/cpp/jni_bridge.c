@@ -199,7 +199,8 @@ static void cb_stats(uint64_t rx_bytes, uint64_t tx_bytes, uint64_t rx_pkts,
 /* Off-band auth: hand the raw INFO_PRE payload up so the app opens the URL
  * (WEB_AUTH/OPEN_URL) or prompts for a code (CR_TEXT -> UvpnNative.crResponse).
  */
-static void cb_auth_pending(const char *peer, const char *extra)
+static void cb_auth_pending(const char *peer, const char *extra,
+			    unsigned timeout_secs)
 {
 	JNIEnv *env = jni_env();
 	jstring jpeer = (*env)->NewStringUTF(env, peer);
@@ -207,7 +208,7 @@ static void cb_auth_pending(const char *peer, const char *extra)
 
 	if (jpeer && jextra)
 		(*env)->CallStaticVoidMethod(env, g_cls, g_on_auth_pending,
-					     jpeer, jextra);
+					     jpeer, jextra, (jint)timeout_secs);
 	if (jpeer)
 		(*env)->DeleteLocalRef(env, jpeer);
 	if (jextra)
@@ -412,7 +413,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 	g_on_stats = (*env)->GetStaticMethodID(env, g_cls, "onStats", "(JJJJ)V");
 	g_on_auth_pending = (*env)->GetStaticMethodID(
 		env, g_cls, "onAuthPending",
-		"(Ljava/lang/String;Ljava/lang/String;)V");
+		"(Ljava/lang/String;Ljava/lang/String;I)V");
 	g_on_stopped = (*env)->GetStaticMethodID(env, g_cls, "onStopped",
 						 "()V");
 	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||

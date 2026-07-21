@@ -120,8 +120,8 @@ class MainActivity : AppCompatActivity() {
 
         // Off-band auth: open the browser (WEB_AUTH/OPEN_URL) or prompt for a
         // code (CR_TEXT).  Cleared once handled so it does not re-fire.
-        UvpnState.authPending.observe(this) { extra ->
-            if (extra != null) handleAuthPending(extra)
+        UvpnState.authPending.observe(this) { pending ->
+            if (pending != null) handleAuthPending(pending)
         }
 
         // One-off messages (e.g. a rejected "add to session").
@@ -270,20 +270,26 @@ class MainActivity : AppCompatActivity() {
      * code that is sent back via [UvpnNative.crResponse].  Cleared once
      * handled so the observer does not re-fire on rotation.
      */
-    private fun handleAuthPending(extra: String) {
+    private fun handleAuthPending(pending: UvpnState.AuthPending) {
         UvpnState.authPending.value = null
+        val extra = pending.extra
+        val secs = pending.timeoutSecs
         when {
             // WEB_AUTH:<flags>:<url> - the URL is everything after "flags:"
-            extra.startsWith("WEB_AUTH:") ->
+            extra.startsWith("WEB_AUTH:") -> {
                 openUrl(extra.removePrefix("WEB_AUTH:").substringAfter(':', ""))
-            extra.startsWith("OPEN_URL:") ->
+                toast("Complete sign-in in your browser within ${secs}s")
+            }
+            extra.startsWith("OPEN_URL:") -> {
                 openUrl(extra.removePrefix("OPEN_URL:"))
+                toast("Complete sign-in in your browser within ${secs}s")
+            }
             // CR_TEXT:<flags>:<challenge>
             extra.startsWith("CR_TEXT:") -> {
                 val body = extra.removePrefix("CR_TEXT:")
                 val flags = body.substringBefore(':', "")
                 val challenge = body.substringAfter(':', "")
-                promptCrText(flags.contains('E'), challenge)
+                promptCrText(flags.contains('E'), challenge, secs)
             }
         }
     }
@@ -300,7 +306,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun promptCrText(echo: Boolean, challenge: String) {
+    private fun promptCrText(echo: Boolean, challenge: String, timeoutSecs: Int) {
         val edit = EditText(this).apply {
             inputType = if (echo) android.text.InputType.TYPE_CLASS_TEXT
                 else android.text.InputType.TYPE_CLASS_TEXT or
@@ -311,9 +317,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 24, 48, 0)
             addView(edit)
         }
+        val prompt = challenge.ifBlank { "Enter your code" }
         AlertDialog.Builder(this)
             .setTitle("Authentication")
-            .setMessage(challenge.ifBlank { "Enter your code" })
+            .setMessage(if (timeoutSecs > 0) "$prompt\n(expires in ${timeoutSecs}s)" else prompt)
             .setView(box)
             .setPositiveButton("Submit") { _, _ ->
                 UvpnNative.crResponse(edit.text.toString())

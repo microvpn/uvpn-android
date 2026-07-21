@@ -451,11 +451,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         redirectGw6 = ipv6
     }
 
-    override fun onAuthPending(peer: String, extra: String) {
+    override fun onAuthPending(peer: String, extra: String, timeoutSecs: Int) {
         // Surface the off-band auth request to the UI, which opens a browser
         // (WEB_AUTH/OPEN_URL) or prompts for a code (CR_TEXT -> crResponse).
-        log("uvpn: off-band authentication required: $extra")
-        UvpnState.authPending.postValue(extra)
+        log("uvpn: off-band authentication required (${timeoutSecs}s): $extra")
+        UvpnState.authPending.postValue(UvpnState.AuthPending(extra, timeoutSecs))
     }
 
     override fun onServerInfo(server: String, addr: String, routes: String, dns: String) {

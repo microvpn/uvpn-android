@@ -30,6 +30,16 @@ object UvpnState {
         val connectedSinceMs: Long,
     )
 
+    /**
+     * An outstanding off-band auth request: the raw INFO_PRE payload
+     * ("WEB_AUTH:...", "OPEN_URL:...", "CR_TEXT:...") and the window (seconds)
+     * the user has to complete it before the session is reaped.
+     */
+    data class AuthPending(
+        val extra: String,
+        val timeoutSecs: Int,
+    )
+
     /** What one connected server pushed (its own section in the UI). */
     data class ServerInfo(
         val server: String,
@@ -47,10 +57,9 @@ object UvpnState {
     val serverInfos = MutableLiveData<List<ServerInfo>>(emptyList())
     val selectedProfile = MutableLiveData<String?>(null)
 
-    // Off-band auth request: the raw INFO_PRE payload from the server
-    // ("WEB_AUTH:...", "OPEN_URL:...", "CR_TEXT:..."), or null when none is
+    // Off-band auth request (payload + timeout), or null when none is
     // outstanding.  MainActivity reacts (open a browser / prompt for a code).
-    val authPending = MutableLiveData<String?>(null)
+    val authPending = MutableLiveData<AuthPending?>(null)
 
     // Profiles whose servers are joined in the current session (empty when
     // disconnected); a one-off user-facing message (rejected add, etc.).

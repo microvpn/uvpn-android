@@ -31,9 +31,10 @@ object UvpnNative {
          * Server requested off-band auth.  [extra] is the raw INFO_PRE
          * payload: "WEB_AUTH:<flags>:<url>" / "OPEN_URL:<url>" (open a
          * browser) or "CR_TEXT:<flags>:<challenge>" (prompt for a code,
-         * then call [crResponse]).
+         * then call [crResponse]).  [timeoutSecs] is how long the user has
+         * to complete it before the session is reaped (for a countdown).
          */
-        fun onAuthPending(peer: String, extra: String)
+        fun onAuthPending(peer: String, extra: String, timeoutSecs: Int)
         fun onStopped()
     }
 
@@ -113,8 +114,8 @@ object UvpnNative {
     }
 
     @JvmStatic
-    fun onAuthPending(peer: String, extra: String) {
-        listener?.onAuthPending(peer, extra)
+    fun onAuthPending(peer: String, extra: String, timeoutSecs: Int) {
+        listener?.onAuthPending(peer, extra, timeoutSecs)
     }
 
     @JvmStatic
