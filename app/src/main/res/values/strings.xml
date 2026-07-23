@@ -7,4 +7,9 @@
     <string name="tab_log">Log</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
+    <string name="options_title">Profile options</string>
+    <string name="options_redirect_v4">Route all IPv4 traffic through this profile</string>
+    <string name="options_redirect_v6">Route all IPv6 traffic through this profile</string>
+    <string name="options_reconnect_note">Reconnect to apply the new options</string>
+    <string name="save">Save</string>
 </resources>

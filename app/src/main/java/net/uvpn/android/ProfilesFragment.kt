@@ -109,6 +109,7 @@ class ProfilesFragment : Fragment() {
         PopupMenu(requireContext(), anchor).apply {
             menu.add(if (active) "Disconnect" else "Connect")
             menu.add("Edit")
+            menu.add("Options")
             menu.add("Add to home")
             menu.add("Rename")
             menu.add("Delete")
@@ -117,6 +118,9 @@ class ProfilesFragment : Fragment() {
                     "Connect" -> (activity as? MainActivity)?.requestConnect(name)
                     "Disconnect" -> (activity as? MainActivity)?.requestDisconnect()
                     "Edit" -> (activity as? MainActivity)?.openEditor(name)
+                    "Options" -> startActivity(
+                        Intent(requireContext(), ProfileOptionsActivity::class.java)
+                            .putExtra(ProfileOptionsActivity.EXTRA_NAME, name))
                     "Add to home" -> addToHome(name)
                     "Rename" -> promptName(name) { newName ->
                         store.rename(name, newName)
