@@ -122,9 +122,14 @@ object ConfigMerge {
         active: List<ActiveProfile>,
         dir: File,
         sessionCreds: Pair<String, String>?,
+        // Extra session-global directives (e.g. a redirect-gateway from the
+        // active profiles' route-all options); the merged session shares one
+        // tun, so route-all is global.  Empty by default.
+        extraGlobal: String = "",
     ): Result {
         val files = mutableListOf<File>()
         val sb = StringBuilder("client\ndev tun0\nkeepalive 5 30\n")
+        if (extraGlobal.isNotEmpty()) sb.append(extraGlobal)
         // Emit every profile's peer-fingerprint GLOBALLY as well: uvpn's
         // reload reconciles the GLOBAL trust set, so a kept session whose
         // server cert was pinned by fingerprint must stay globally trusted or

@@ -233,6 +233,13 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             if (text.lineSequence().any { it.trim() == "auth-user-pass" })
                 text += "\n<auth-user-pass>\n$user\n$pass\n</auth-user-pass>\n"
         }
+        // Per-profile options (route-all-traffic) -> redirect-gateway directive,
+        // unless the profile text already carries one.
+        profileName?.let { name ->
+            val dirs = ProfileStore(this).options(name).toDirectives()
+            if (dirs.isNotEmpty() && !hasRedirectGateway(text))
+                text += "\n$dirs"
+        }
         confFile.writeText(text)
 
         val rc = UvpnNative.start(confFile.absolutePath)
@@ -304,13 +311,30 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
 
         active.add(ConfigMerge.ActiveProfile(name, cfg))
-        val merged = ConfigMerge.buildMergedConfig(active, filesDir, sessionCreds)
+        val merged = ConfigMerge.buildMergedConfig(
+            active, filesDir, sessionCreds, mergedRedirectDirectives())
         credFiles = merged.credFiles
         currentConfig = merged.config
         File(filesDir, "uvpn.conf").writeText(merged.config)
         log("uvpn: adding server $label to the session")
         UvpnNative.reload()
         postActive()
+    }
+
+    /** Session-global redirect-gateway for a merged session: OR the active
+     *  profiles' route-all options (the tun is shared).  Suppressed if any
+     *  active profile config already carries a redirect-gateway of its own. */
+    private fun mergedRedirectDirectives(): String {
+        if (active.any { hasRedirectGateway(it.config) }) return ""
+        val store = ProfileStore(this)
+        var v4 = false
+        var v6 = false
+        active.forEach {
+            val o = store.options(it.name)
+            v4 = v4 || o.redirectV4
+            v6 = v6 || o.redirectV6
+        }
+        return ProfileOptions(v4, v6).toDirectives()
     }
 
     private fun deleteCredFiles() {
@@ -346,7 +370,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         synchronized(dnsServers) { dnsServers.removeAll(goneDns.toSet()) }
         goneKey?.let { serverInfo.remove(it) }
 
-        val merged = ConfigMerge.buildMergedConfig(active, filesDir, sessionCreds)
+        val merged = ConfigMerge.buildMergedConfig(
+            active, filesDir, sessionCreds, mergedRedirectDirectives())
         val stale = credFiles - merged.credFiles.toSet()
         stale.forEach { runCatching { it.delete() } }
         credFiles = merged.credFiles
