@@ -7,7 +7,7 @@
 # Default ABIs: arm64-v8a x86_64
 set -euo pipefail
 
-OPENSSL_VER="${OPENSSL_VER:-3.5.1}"
+OPENSSL_VER="${OPENSSL_VER:-3.5.9}"
 API="${ANDROID_API:-24}"
 NDK="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to your NDK path}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
