@@ -9,6 +9,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -284,15 +285,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Open a server-supplied sign-in URL.  Only http(s): any other scheme
+     *  (intent:, file:, content:, a custom app scheme, ...) could make the
+     *  server drive arbitrary activities on the device. */
     private fun openUrl(url: String) {
         if (url.isBlank()) return
+        val uri = Uri.parse(url.trim())
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+        if (scheme != "http" && scheme != "https") {
+            Log.w("UvpnMain", "refusing to open auth URL with scheme '$scheme'")
+            toast("Refusing to open a non-web sign-in link")
+            return
+        }
         try {
             startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                Intent(Intent.ACTION_VIEW, uri)
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: Exception) {
-            toast("cannot open $url")
+            toast("cannot open the sign-in link")
         }
     }
 
