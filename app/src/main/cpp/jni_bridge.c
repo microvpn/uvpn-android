@@ -90,13 +90,79 @@ static void jni_check(JNIEnv *env, const char *what)
 	(*env)->ExceptionClear(env);
 }
 
-/* Every string handed to Java goes through here (NULL-safe, and a failed
- * allocation leaves no pending exception behind).
+/* Length of the valid UTF-8 sequence at @s that is also valid modified
+ * UTF-8 for NewStringUTF (1-3 bytes, no overlongs, no surrogates), 4 for
+ * a valid supplementary-plane sequence (which modified UTF-8 cannot carry
+ * as-is), or 0 if the bytes at @s are not valid UTF-8.
+ */
+static size_t utf8_seq_len(const unsigned char *s)
+{
+	if (s[0] < 0x80)
+		return 1;
+	if (s[0] >= 0xc2 && s[0] <= 0xdf)
+		return (s[1] & 0xc0) == 0x80 ? 2 : 0;
+	if (s[0] >= 0xe0 && s[0] <= 0xef) {
+		if ((s[1] & 0xc0) != 0x80 || (s[2] & 0xc0) != 0x80)
+			return 0;
+		if (s[0] == 0xe0 && s[1] < 0xa0)
+			return 0; /* overlong */
+		if (s[0] == 0xed && s[1] >= 0xa0)
+			return 0; /* UTF-16 surrogate */
+		return 3;
+	}
+	if (s[0] >= 0xf0 && s[0] <= 0xf4) {
+		if ((s[1] & 0xc0) != 0x80 || (s[2] & 0xc0) != 0x80 ||
+		    (s[3] & 0xc0) != 0x80)
+			return 0;
+		if ((s[0] == 0xf0 && s[1] < 0x90) ||
+		    (s[0] == 0xf4 && s[1] >= 0x90))
+			return 0; /* overlong / beyond U+10FFFF */
+		return 4;
+	}
+	return 0;
+}
+
+/* NewStringUTF() requires valid modified UTF-8 and aborts (CheckJNI) or
+ * misbehaves on anything else, yet log lines and pushed strings can carry
+ * arbitrary bytes from the peer.  Every string handed to Java goes through
+ * here: invalid bytes become '?', supplementary-plane characters U+FFFD.
+ * The result never grows, so a copy of the input size suffices.
  */
 static jstring new_jstring(JNIEnv *env, const char *in)
 {
-	jstring js = (*env)->NewStringUTF(env, in ? in : "");
+	if (!in)
+		in = "";
 
+	size_t len = strlen(in);
+	char *out = malloc(len + 1);
+
+	if (!out)
+		return NULL;
+
+	const unsigned char *s = (const unsigned char *)in;
+	size_t o = 0;
+
+	while (*s) {
+		size_t n = utf8_seq_len(s);
+
+		if (n == 0) {
+			out[o++] = '?';
+			s++;
+		} else if (n == 4) {
+			memcpy(out + o, "\xef\xbf\xbd", 3); /* U+FFFD */
+			o += 3;
+			s += 4;
+		} else {
+			memcpy(out + o, s, n);
+			o += n;
+			s += n;
+		}
+	}
+	out[o] = '\0';
+
+	jstring js = (*env)->NewStringUTF(env, out);
+
+	free(out);
 	jni_check(env, "NewStringUTF");
 	return js;
 }
