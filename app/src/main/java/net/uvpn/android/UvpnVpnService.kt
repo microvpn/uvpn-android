@@ -112,6 +112,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         // protect()/establish() can deadlock against the system's VPN
         // bring-up (main thread stuck in binder, observed as ANR).
         registerNetworkCallback()
+        // A previous process may have been killed mid-session, leaving the
+        // engine config (typed credentials) and per-connection key files
+        // behind.  Sweep them unless an engine from an earlier service
+        // instance in this process is still running (it re-reads them on
+        // reload/reconnect; its own onStopped cleans up).
+        if (UvpnNative.listener == null) deleteEngineFiles()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -337,8 +343,16 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         return ProfileOptions(v4, v6).toDirectives()
     }
 
-    private fun deleteCredFiles() {
-        credFiles.forEach { runCatching { it.delete() } }
+    /**
+     * Delete the engine's on-disk inputs: uvpn.conf (may hold the typed
+     * auth-user-pass credentials) and every per-connection credential file
+     * (conn-*).  The engine re-reads them on reload and reconnect, so only
+     * call this when no engine is running.
+     */
+    private fun deleteEngineFiles() {
+        runCatching { File(filesDir, "uvpn.conf").delete() }
+        filesDir.listFiles { f -> f.name.startsWith("conn-") }
+            ?.forEach { runCatching { it.delete() } }
         credFiles = emptyList()
     }
 
@@ -420,8 +434,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             }, 1000)
             return
         }
-        // Full stop: the session is gone; drop its per-connection cred files.
-        deleteCredFiles()
+        // Full stop: the session is gone; drop its config (credentials) and
+        // per-connection cred files.
+        deleteEngineFiles()
         active.clear()
         UvpnNative.listener = null
         handler.post { finishService() }
