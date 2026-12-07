@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 plugins {
+    // AGP 9 compiles Kotlin itself (built-in Kotlin): there is no separate
+    // org.jetbrains.kotlin.android plugin, and the Kotlin JVM target
+    // follows compileOptions.targetCompatibility below.
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
@@ -29,9 +31,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {

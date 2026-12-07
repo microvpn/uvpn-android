@@ -6,7 +6,8 @@
 # runners without KVM).
 #
 # Prereqs: ANDROID_HOME (SDK with platform 35, NDK 27, CMake 3.22),
-# JAVA_HOME (JDK 17+), OpenSSL prebuilts (scripts/build-openssl-android.sh),
+# a system-wide Gradle 9.1+ (no wrapper is shipped), JAVA_HOME (JDK 17+,
+# incl. 25), OpenSSL prebuilts (scripts/build-openssl-android.sh),
 # sibling uvpn/libdco checkouts, stock OpenVPN >= 2.7 for the e2e.
 #
 # Usage:  bash scripts/ci.sh
@@ -27,7 +28,7 @@ if [ ! -d prebuilt/arm64-v8a ] || [ ! -d prebuilt/x86_64 ]; then
 fi
 
 echo "[ci] Building APK..."
-./gradlew --no-daemon assembleDebug
+gradle --no-daemon assembleDebug
 
 if [ "${SKIP_EMULATOR:-0}" = 1 ]; then
     echo "[ci] SKIP_EMULATOR=1 — done (build only)."
