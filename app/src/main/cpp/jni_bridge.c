@@ -66,9 +66,39 @@ static JNIEnv *jni_env(void)
 {
 	JNIEnv *env = NULL;
 
-	if ((*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK)
-		(*g_vm)->AttachCurrentThread(g_vm, &env, NULL);
+	if ((*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK)
+		return env;
+	if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK) {
+		__android_log_write(ANDROID_LOG_ERROR, LOG_TAG,
+				    "jni: cannot attach thread to the JVM");
+		return NULL;
+	}
 	return env;
+}
+
+/* Defence in depth: the Kotlin callbacks catch everything, but a pending
+ * Java exception left on this thread would make the next JNI call abort
+ * the process.  Log and clear it after every call into Java.
+ */
+static void jni_check(JNIEnv *env, const char *what)
+{
+	if (!(*env)->ExceptionCheck(env))
+		return;
+	__android_log_print(ANDROID_LOG_ERROR, LOG_TAG,
+			    "jni: Java exception in %s", what);
+	(*env)->ExceptionDescribe(env);
+	(*env)->ExceptionClear(env);
+}
+
+/* Every string handed to Java goes through here (NULL-safe, and a failed
+ * allocation leaves no pending exception behind).
+ */
+static jstring new_jstring(JNIEnv *env, const char *in)
+{
+	jstring js = (*env)->NewStringUTF(env, in ? in : "");
+
+	jni_check(env, "NewStringUTF");
+	return js;
 }
 
 /* ------------------------------------------------------------------ */
@@ -81,10 +111,15 @@ static void cb_log(const char *line, void *user_data)
 	__android_log_write(ANDROID_LOG_INFO, LOG_TAG, line);
 
 	JNIEnv *env = jni_env();
-	jstring jline = (*env)->NewStringUTF(env, line);
+
+	if (!env)
+		return;
+
+	jstring jline = new_jstring(env, line);
 
 	if (jline) {
 		(*env)->CallStaticVoidMethod(env, g_cls, g_on_log, jline);
+		jni_check(env, "onLog");
 		(*env)->DeleteLocalRef(env, jline);
 	}
 }
@@ -93,21 +128,34 @@ static void cb_socket_created(int fd)
 {
 	JNIEnv *env = jni_env();
 
+	if (!env)
+		return;
 	(*env)->CallStaticVoidMethod(env, g_cls, g_on_socket, (jint)fd);
+	jni_check(env, "onSocketCreated");
+}
+
+/* Shared shape of the (string, prefix) callbacks: addr/route add/del. */
+static void call_str_int(jmethodID mid, const char *what, const char *str,
+			 int n)
+{
+	JNIEnv *env = jni_env();
+
+	if (!env)
+		return;
+
+	jstring jstr = new_jstring(env, str);
+
+	if (jstr) {
+		(*env)->CallStaticVoidMethod(env, g_cls, mid, jstr, (jint)n);
+		jni_check(env, what);
+		(*env)->DeleteLocalRef(env, jstr);
+	}
 }
 
 static int cb_addr_add(const char *ifname, const char *addr, int prefix)
 {
 	(void)ifname;
-
-	JNIEnv *env = jni_env();
-	jstring jaddr = (*env)->NewStringUTF(env, addr);
-
-	if (jaddr) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_addr_add, jaddr,
-					     (jint)prefix);
-		(*env)->DeleteLocalRef(env, jaddr);
-	}
+	call_str_int(g_on_addr_add, "onAddrAdd", addr, prefix);
 	return 0;
 }
 
@@ -117,25 +165,22 @@ static int cb_route_add(const char *ifname, const char *dst, int prefix,
 	(void)ifname;
 	(void)gateway; /* VpnService routes have no next-hop; udco routes */
 	(void)src; /* Android routes carry no source hint */
-
-	JNIEnv *env = jni_env();
-	jstring jdst = (*env)->NewStringUTF(env, dst);
-
-	if (jdst) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_route_add, jdst,
-					     (jint)prefix);
-		(*env)->DeleteLocalRef(env, jdst);
-	}
+	call_str_int(g_on_route_add, "onRouteAdd", dst, prefix);
 	return 0;
 }
 
 static void cb_dns_add(const char *addr)
 {
 	JNIEnv *env = jni_env();
-	jstring jaddr = (*env)->NewStringUTF(env, addr);
+
+	if (!env)
+		return;
+
+	jstring jaddr = new_jstring(env, addr);
 
 	if (jaddr) {
 		(*env)->CallStaticVoidMethod(env, g_cls, g_on_dns_add, jaddr);
+		jni_check(env, "onDnsAdd");
 		(*env)->DeleteLocalRef(env, jaddr);
 	}
 }
@@ -146,8 +191,11 @@ static void cb_redirect_gateway(const char *ifname, bool ipv4, bool ipv6)
 
 	JNIEnv *env = jni_env();
 
+	if (!env)
+		return;
 	(*env)->CallStaticVoidMethod(env, g_cls, g_on_redirect_gw,
 				     (jboolean)ipv4, (jboolean)ipv6);
+	jni_check(env, "onRedirectGateway");
 }
 
 static void cb_configured(const char *ifname)
@@ -161,21 +209,30 @@ static void cb_configured(const char *ifname)
 	 */
 	JNIEnv *env = jni_env();
 
+	if (!env)
+		return;
 	(*env)->CallStaticVoidMethod(env, g_cls, g_on_configured);
+	jni_check(env, "onConfigured");
 }
 
 static void cb_server_info(const char *server, const char *addr,
 			   const char *routes, const char *dns)
 {
 	JNIEnv *env = jni_env();
-	jstring jserver = (*env)->NewStringUTF(env, server);
-	jstring jaddr = (*env)->NewStringUTF(env, addr);
-	jstring jroutes = (*env)->NewStringUTF(env, routes);
-	jstring jdns = (*env)->NewStringUTF(env, dns);
 
-	if (jserver && jaddr && jroutes && jdns)
+	if (!env)
+		return;
+
+	jstring jserver = new_jstring(env, server);
+	jstring jaddr = new_jstring(env, addr);
+	jstring jroutes = new_jstring(env, routes);
+	jstring jdns = new_jstring(env, dns);
+
+	if (jserver && jaddr && jroutes && jdns) {
 		(*env)->CallStaticVoidMethod(env, g_cls, g_on_server_info,
 					     jserver, jaddr, jroutes, jdns);
+		jni_check(env, "onServerInfo");
+	}
 	if (jserver)
 		(*env)->DeleteLocalRef(env, jserver);
 	if (jaddr)
@@ -191,9 +248,12 @@ static void cb_stats(uint64_t rx_bytes, uint64_t tx_bytes, uint64_t rx_pkts,
 {
 	JNIEnv *env = jni_env();
 
+	if (!env)
+		return;
 	(*env)->CallStaticVoidMethod(env, g_cls, g_on_stats, (jlong)rx_bytes,
 				     (jlong)tx_bytes, (jlong)rx_pkts,
 				     (jlong)tx_pkts);
+	jni_check(env, "onStats");
 }
 
 /* Off-band auth: hand the raw INFO_PRE payload up so the app opens the URL
@@ -203,12 +263,18 @@ static void cb_auth_pending(const char *peer, const char *extra,
 			    unsigned timeout_secs)
 {
 	JNIEnv *env = jni_env();
-	jstring jpeer = (*env)->NewStringUTF(env, peer);
-	jstring jextra = (*env)->NewStringUTF(env, extra);
 
-	if (jpeer && jextra)
+	if (!env)
+		return;
+
+	jstring jpeer = new_jstring(env, peer);
+	jstring jextra = new_jstring(env, extra);
+
+	if (jpeer && jextra) {
 		(*env)->CallStaticVoidMethod(env, g_cls, g_on_auth_pending,
 					     jpeer, jextra, (jint)timeout_secs);
+		jni_check(env, "onAuthPending");
+	}
 	if (jpeer)
 		(*env)->DeleteLocalRef(env, jpeer);
 	if (jextra)
@@ -221,30 +287,14 @@ static void cb_auth_pending(const char *peer, const char *extra,
 static int cb_addr_del(const char *ifname, const char *addr, int prefix)
 {
 	(void)ifname;
-
-	JNIEnv *env = jni_env();
-	jstring jaddr = (*env)->NewStringUTF(env, addr);
-
-	if (jaddr) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_addr_del, jaddr,
-					     (jint)prefix);
-		(*env)->DeleteLocalRef(env, jaddr);
-	}
+	call_str_int(g_on_addr_del, "onAddrDel", addr, prefix);
 	return 0;
 }
 
 static int cb_route_del(const char *ifname, const char *dst, int prefix)
 {
 	(void)ifname;
-
-	JNIEnv *env = jni_env();
-	jstring jdst = (*env)->NewStringUTF(env, dst);
-
-	if (jdst) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_route_del, jdst,
-					     (jint)prefix);
-		(*env)->DeleteLocalRef(env, jdst);
-	}
+	call_str_int(g_on_route_del, "onRouteDel", dst, prefix);
 	return 0;
 }
 
@@ -284,8 +334,11 @@ static void *uvpn_thread(void *arg)
 
 	JNIEnv *env = jni_env();
 
-	(*env)->CallStaticVoidMethod(env, g_cls, g_on_stopped);
-	(*g_vm)->DetachCurrentThread(g_vm);
+	if (env) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_stopped);
+		jni_check(env, "onStopped");
+		(*g_vm)->DetachCurrentThread(g_vm);
+	}
 
 	free(g_config_path);
 	g_config_path = NULL;
