@@ -494,7 +494,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     override fun onAuthPending(peer: String, extra: String, timeoutSecs: Int) {
         // Surface the off-band auth request to the UI, which opens a browser
         // (WEB_AUTH/OPEN_URL) or prompts for a code (CR_TEXT -> crResponse).
-        log("uvpn: off-band authentication required (${timeoutSecs}s): $extra")
+        // Log only the kind: the payload is a one-time sign-in URL / challenge.
+        val kind = extra.substringBefore(':').takeIf {
+            it == "WEB_AUTH" || it == "OPEN_URL" || it == "CR_TEXT"
+        } ?: "unknown"
+        log("uvpn: off-band authentication required ($kind, ${timeoutSecs}s)")
         UvpnState.authPending.postValue(UvpnState.AuthPending(extra, timeoutSecs))
     }
 
