@@ -538,10 +538,46 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                    listOf("g4=$redirectGw4", "g6=$redirectGw6")).joinToString("|")
         if (key == lastEstablishedKey) return
 
+        // Everything below comes from the server(s): validate each entry
+        // (IP literal only, prefix within the family's range, host bits
+        // masked) and skip-and-log a bad one rather than letting the Builder
+        // throw and fail the whole establish.
+        fun valid(kind: String, a: String, plen: Int): java.net.InetAddress? {
+            val ip = IpLiteral.parse(a)
+            if (ip == null || plen < 0 || plen > IpLiteral.maxPrefix(ip)) {
+                log("uvpn: ignoring invalid pushed $kind '$a/$plen'")
+                return null
+            }
+            return ip
+        }
+        val addrIps = addrSnap.mapNotNull { (a, plen) ->
+            valid("address", a, plen)?.let { it to plen }
+        }
+        val dnsIps = dnsSnap.mapNotNull { d ->
+            IpLiteral.parse(d) ?: run { log("uvpn: ignoring invalid pushed DNS server '$d'"); null }
+        }
+        if (addrIps.isEmpty()) {
+            log("uvpn: configured without a valid address, ignoring")
+            return
+        }
+
         val builder = Builder().setSession("uvpn").setMtu(MTU)
         val routeLabels = mutableListOf<String>()
-        val haveV4 = addrSnap.any { !it.first.contains(":") }
-        val haveV6 = addrSnap.any { it.first.contains(":") }
+        // Add a route (host bits masked) unless already present; a route the
+        // Builder still rejects is logged and skipped.
+        fun route(kind: String, ip: java.net.InetAddress, plen: Int) {
+            val net = IpLiteral.masked(ip, plen)
+            val label = "${net.hostAddress}/$plen"
+            if (label in routeLabels) return
+            try {
+                builder.addRoute(net, plen)
+                routeLabels.add(label)
+            } catch (e: Exception) {
+                log("uvpn: could not add $kind route $label: $e")
+            }
+        }
+        val haveV4 = addrIps.any { it.first.address.size == 4 }
+        val haveV6 = addrIps.any { it.first.address.size == 16 }
         // The VpnService device cannot set a per-route source, so with several
         // servers the OS would source all traffic from one address and the
         // other servers would drop it.  Give the tun a single FIXED placeholder
@@ -551,18 +587,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         // symmetric, so any one can be removed live.
         if (haveV4) builder.addAddress(PLACEHOLDER_V4, 32)
         if (haveV6) builder.addAddress(PLACEHOLDER_V6, 128)
-        addrSnap.forEach { (a, plen) ->
-            try {
-                val net = maskedNetwork(a, plen)
-                val label = "$net/$plen"
-                if (label !in routeLabels) {
-                    builder.addRoute(net, plen)
-                    routeLabels.add(label)
-                }
-            } catch (e: Exception) {
-                log("uvpn: could not route server subnet $a/$plen: $e")
-            }
-        }
+        addrIps.forEach { (ip, plen) -> route("server subnet", ip, plen) }
         // redirect-gateway: default route per requested family (server may
         // push e.g. "!ipv4 ipv6"), gated on having that family's address
         val redirect4 = redirectGw4 && haveV4
@@ -574,26 +599,26 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             builder.addRoute("::", 0); routeLabels.add("::/0")
         }
         routeSnap.forEach { (d, plen) ->
-            builder.addRoute(d, plen); routeLabels.add("$d/$plen")
+            valid("route", d, plen)?.let { route("pushed", it, plen) }
         }
-        dnsSnap.forEach { builder.addDnsServer(it) }
+        val dnsAdded = mutableListOf<String>()
+        dnsIps.forEach {
+            try {
+                builder.addDnsServer(it)
+                dnsAdded.add(it.hostAddress!!)
+            } catch (e: Exception) {
+                log("uvpn: could not add DNS server ${it.hostAddress}: $e")
+            }
+        }
         // Android only uses a VPN DNS server reachable THROUGH the VPN, so
         // route each pushed resolver into the tunnel (a host route) —
         // unless that family's default is already redirected.  Only for a
         // family we have an address in, skipping duplicates.
-        dnsSnap.forEach { dns ->
-            val v6 = dns.contains(":")
+        dnsIps.forEach { dns ->
+            val v6 = dns.address.size == 16
             if ((v6 && (!haveV6 || redirect6)) || (!v6 && (!haveV4 || redirect4)))
                 return@forEach
-            val label = "$dns/${if (v6) 128 else 32}"
-            if (label !in routeLabels) {
-                try {
-                    builder.addRoute(dns, if (v6) 128 else 32)
-                    routeLabels.add(label)
-                } catch (e: Exception) {
-                    log("uvpn: could not route DNS $dns: $e")
-                }
-            }
+            route("DNS", dns, IpLiteral.maxPrefix(dns))
         }
         underlyingNetwork?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         try {
@@ -619,12 +644,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             val firstTime = !established
             established = true
             if (connectedSinceMs == 0L) connectedSinceMs = System.currentTimeMillis()
-            val al = addrSnap.map { "${it.first}/${it.second}" }
+            val al = addrIps.map { "${it.first.hostAddress}/${it.second}" }
             log("uvpn: tun ${if (firstTime) "established" else "re-established"} and attached (" +
                 "${al.joinToString(" ")}, routes ${routeLabels.joinToString(" ")}" +
-                (if (dnsSnap.isNotEmpty()) ", dns ${dnsSnap.joinToString(" ")}" else "") + ")")
+                (if (dnsAdded.isNotEmpty()) ", dns ${dnsAdded.joinToString(" ")}" else "") + ")")
             UvpnState.info.postValue(
-                UvpnState.ConnInfo(al, routeLabels, dnsSnap,
+                UvpnState.ConnInfo(al, routeLabels, dnsAdded,
                                    remotes(currentConfig.orEmpty()), connectedSinceMs)
             )
             setState(State.CONNECTED, al.joinToString(" "))
@@ -726,23 +751,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private fun log(line: String) {
         Log.i(TAG, line)
         UvpnState.appendLog(line)
-    }
-
-    /** The @prefix-bit network of @addr (host bits zeroed), as VpnService's
-     *  addRoute() requires a proper network address. */
-    private fun maskedNetwork(addr: String, prefix: Int): String {
-        val b = java.net.InetAddress.getByName(addr).address
-        val full = prefix / 8
-        val rem = prefix % 8
-        for (i in b.indices) {
-            when {
-                i < full -> {}
-                i == full && rem != 0 ->
-                    b[i] = (b[i].toInt() and (0xFF shl (8 - rem))).toByte()
-                else -> b[i] = 0
-            }
-        }
-        return java.net.InetAddress.getByAddress(b).hostAddress!!
     }
 
     private fun buildNotification(text: String): Notification {
