@@ -31,11 +31,6 @@ import net.uvpn.android.databinding.ActivityMainBinding
  */
 class MainActivity : AppCompatActivity() {
 
-    companion object {
-        // home-screen shortcut: connect directly to this profile on launch
-        const val EXTRA_CONNECT_PROFILE = "connect_profile"
-    }
-
     private lateinit var binding: ActivityMainBinding
     private lateinit var store: ProfileStore
 
@@ -128,19 +123,23 @@ class MainActivity : AppCompatActivity() {
             if (msg != null) { toast(msg); UvpnState.transientMessage.value = null }
         }
 
-        handleHeadlessExtras(intent)
+        handleShortcutConnect()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleHeadlessExtras(intent)
+        handleShortcutConnect()
     }
 
-    private fun handleHeadlessExtras(intent: Intent) {
-        // home-screen shortcut tap: connect to the named profile, then
-        // drop the app to the background once the tunnel is up
-        intent.getStringExtra(EXTRA_CONNECT_PROFILE)?.let { name ->
+    /**
+     * Home-screen shortcut tap: connect to the named profile, then drop the
+     * app to the background once the tunnel is up.  The name comes from the
+     * non-exported [ShortcutActivity] through [UvpnState], never from this
+     * (exported) activity's intent extras.
+     */
+    private fun handleShortcutConnect() {
+        UvpnState.takeShortcutConnect()?.let { name ->
             UvpnState.selectedProfile.value = name
             backgroundOnConnect = true
             requestConnect(name)

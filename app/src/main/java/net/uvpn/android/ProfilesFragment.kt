@@ -137,17 +137,18 @@ class ProfilesFragment : Fragment() {
     }
 
     /** Ask the launcher to pin a home-screen icon that connects directly to
-     *  @name (taps MainActivity with the connect_profile extra). */
+     *  @name (taps the non-exported ShortcutActivity, which hands the name to
+     *  MainActivity in-process). */
     private fun addToHome(name: String) {
         val ctx = requireContext()
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) {
             toast("launcher does not support home-screen shortcuts")
             return
         }
-        val intent = Intent(ctx, MainActivity::class.java).apply {
+        val intent = Intent(ctx, ShortcutActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_CONNECT_PROFILE, name)
+            putExtra(ShortcutActivity.EXTRA_PROFILE, name)
         }
         val shortcut = ShortcutInfoCompat.Builder(ctx, "connect-$name")
             .setShortLabel(name)

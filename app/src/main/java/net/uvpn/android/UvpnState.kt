@@ -66,6 +66,17 @@ object UvpnState {
     val activeProfiles = MutableLiveData<List<String>>(emptyList())
     val transientMessage = MutableLiveData<String?>(null)
 
+    // Home-screen shortcut: the profile ShortcutActivity (non-exported) asked
+    // MainActivity to connect, consumed once.  In-process only, so other apps
+    // cannot trigger a connect through the exported MainActivity.
+    private var shortcutConnect: String? = null
+
+    @Synchronized
+    fun requestShortcutConnect(profile: String) { shortcutConnect = profile }
+
+    @Synchronized
+    fun takeShortcutConnect(): String? = shortcutConnect.also { shortcutConnect = null }
+
     // Log: a bounded buffer exposed as one growing string so a freshly
     // opened Log tab shows recent history, not just lines since it opened.
     private const val LOG_CAP = 64 * 1024

@@ -23,6 +23,15 @@
             </intent-filter>
         </activity>
 
+        <!-- home-screen shortcut target: not exported (pinned shortcuts are
+             launched with our own identity), so no other app can use it -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <activity
             android:name=".EditorActivity"
             android:exported="false"
