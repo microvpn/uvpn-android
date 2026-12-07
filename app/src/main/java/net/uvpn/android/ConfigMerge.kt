@@ -75,7 +75,19 @@ object ConfigMerge {
             }
         }
 
-    private fun slug(name: String) = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    /**
+     * File-name tag for a profile's per-connection credential files.  A
+     * readable slug alone is not unique ("a b" and "a_b" both map to "a_b",
+     * so one profile's key would overwrite another's), so append a hash of
+     * the exact name; the slug is length-capped to keep names within limits.
+     */
+    private fun fileTag(name: String): String {
+        val slug = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(32)
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(name.toByteArray(Charsets.UTF_8))
+            .take(16).joinToString("") { "%02x".format(it) }
+        return "$slug-$hash"
+    }
 
     /** host[:port] of a profile's single remote (for duplicate detection). */
     fun remoteLabel(config: String): String? = remotes(config).firstOrNull()
@@ -110,7 +122,7 @@ object ConfigMerge {
 
     /** Wrap one profile into a `<connection>` block, writing its cred files. */
     private fun wrap(p: ActiveProfile, dir: File, files: MutableList<File>): String {
-        val s = slug(p.name)
+        val s = fileTag(p.name)
         val sb = StringBuilder("<connection>\n")
 
         // remote (first line; uvpn ignores a trailing proto token, UDP-only)
