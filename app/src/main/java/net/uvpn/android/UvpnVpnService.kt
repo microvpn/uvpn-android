@@ -143,6 +143,17 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 profileName = profile ?: UvpnState.selectedProfile.value
                 val user = intent.getStringExtra(EXTRA_USERNAME)
                 val pass = intent.getStringExtra(EXTRA_PASSWORD)
+                if ((user != null && !ConfigMerge.credentialSafe(user)) ||
+                    (pass != null && !ConfigMerge.credentialSafe(pass))) {
+                    log("uvpn: refusing credentials containing line breaks")
+                    if (!engineRunning) {
+                        // started via startForegroundService: go foreground
+                        // before stopping, or the system faults the app
+                        startForeground(1, buildNotification("Disconnected"))
+                        finishService()
+                    }
+                    return START_NOT_STICKY
+                }
                 pendingCredentials =
                     if (user != null && pass != null) user to pass else null
                 // Fresh session: this profile is the sole active server (added
@@ -236,7 +247,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         var text = if (hasDev) config else "dev tun0\n$config"
         // bare auth-user-pass + credentials from the UI -> inline block
         pendingCredentials?.let { (user, pass) ->
-            if (text.lineSequence().any { it.trim() == "auth-user-pass" })
+            if (!ConfigMerge.credentialSafe(user) || !ConfigMerge.credentialSafe(pass))
+                log("uvpn: not injecting credentials containing line breaks")
+            else if (text.lineSequence().any { it.trim() == "auth-user-pass" })
                 text += "\n<auth-user-pass>\n$user\n$pass\n</auth-user-pass>\n"
         }
         // Per-profile options (route-all-traffic) -> redirect-gateway directive,

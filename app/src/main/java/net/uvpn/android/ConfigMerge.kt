@@ -41,6 +41,11 @@ object ConfigMerge {
             val t = it.trim(); t == name || t.startsWith("$name ")
         }
 
+    /** True if @s can go into an `<auth-user-pass>` block verbatim: a CR,
+     *  LF or NUL would end the line early and let the rest of the value be
+     *  parsed as config directives (config injection). */
+    fun credentialSafe(s: String) = s.none { it == '\n' || it == '\r' || it == '\u0000' }
+
     private fun slug(name: String) = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     /** host[:port] of a profile's single remote (for duplicate detection). */
@@ -141,7 +146,9 @@ object ConfigMerge {
         }.distinct().forEach { sb.append(it).append("\n") }
         for (p in active)
             sb.append(wrap(p, dir, files))
-        sessionCreds?.let { (u, pw) ->
+        // (credentials with line breaks are refused at the prompt and by the
+        // service; never emit them here either)
+        sessionCreds?.takeIf { (u, pw) -> credentialSafe(u) && credentialSafe(pw) }?.let { (u, pw) ->
             sb.append("<auth-user-pass>\n").append(u).append("\n")
                 .append(pw).append("\n</auth-user-pass>\n")
         }

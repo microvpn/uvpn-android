@@ -249,7 +249,13 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Credentials for $name")
             .setView(box)
             .setPositiveButton("Connect") { _, _ ->
-                launchConsent(Pending(name, userEdit.text.toString(), passEdit.text.toString()))
+                val user = userEdit.text.toString()
+                val pass = passEdit.text.toString()
+                if (!ConfigMerge.credentialSafe(user) || !ConfigMerge.credentialSafe(pass)) {
+                    toast("Username and password must not contain line breaks")
+                    return@setPositiveButton
+                }
+                launchConsent(Pending(name, user, pass))
             }
             .setNegativeButton("Cancel", null)
             .show()
