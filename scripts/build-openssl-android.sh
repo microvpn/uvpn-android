@@ -5,22 +5,61 @@
 #
 # Usage: ANDROID_NDK_HOME=~/Android/Sdk/ndk/<ver> bash scripts/build-openssl-android.sh [ABI...]
 # Default ABIs: arm64-v8a x86_64
+#
+# The source tarball is verified against a pinned SHA-256 before it is
+# extracted.  Building another OPENSSL_VER requires its official SHA-256 in
+# OPENSSL_SHA256 (from the release's .sha256 asset); without it the script
+# refuses to build.  The work directory defaults to a fresh private
+# mktemp -d (removed afterwards); WORK=<dir> overrides it, and the sources
+# are always re-extracted from the verified tarball.
 set -euo pipefail
 
-OPENSSL_VER="${OPENSSL_VER:-3.5.9}"
+PINNED_VER=3.5.9
+PINNED_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+
+OPENSSL_VER="${OPENSSL_VER:-$PINNED_VER}"
+if [ -z "${OPENSSL_SHA256:-}" ]; then
+    if [ "$OPENSSL_VER" = "$PINNED_VER" ]; then
+        OPENSSL_SHA256="$PINNED_SHA256"
+    else
+        echo "OPENSSL_SHA256 must be set to the official SHA-256 of openssl-$OPENSSL_VER.tar.gz" >&2
+        exit 1
+    fi
+fi
 API="${ANDROID_API:-24}"
 NDK="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to your NDK path}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$SCRIPT_DIR/.."
-WORK="${WORK:-/tmp/openssl-android-build}"
+if [ -z "${WORK:-}" ]; then
+    WORK="$(mktemp -d "${TMPDIR:-/tmp}/openssl-android-build.XXXXXXXX")"
+    trap 'rm -rf "$WORK"' EXIT
+fi
 ABIS=("${@:-arm64-v8a}")
 [ $# -eq 0 ] && ABIS=(arm64-v8a x86_64)
 
+sha256_of() {
+    if command -v sha256sum >/dev/null; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
+TARBALL="openssl-$OPENSSL_VER.tar.gz"
 mkdir -p "$WORK" && cd "$WORK"
-if [ ! -d "openssl-$OPENSSL_VER" ]; then
-    curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER/openssl-$OPENSSL_VER.tar.gz"
-    tar xf "openssl-$OPENSSL_VER.tar.gz"
+[ -f "$TARBALL" ] ||
+    curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VER/$TARBALL"
+GOT="$(sha256_of "$TARBALL")"
+if [ "$GOT" != "$OPENSSL_SHA256" ]; then
+    echo "SHA-256 mismatch for $WORK/$TARBALL:" >&2
+    echo "  expected $OPENSSL_SHA256" >&2
+    echo "  got      $GOT" >&2
+    exit 1
 fi
+echo "=== $TARBALL: SHA-256 verified ==="
+# never trust a pre-existing source tree: extract fresh from the verified tarball
+rm -rf "openssl-$OPENSSL_VER"
+tar xf "$TARBALL"
 
 export ANDROID_NDK_ROOT="$NDK"
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
