@@ -4,6 +4,8 @@ package net.uvpn.android
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Base64
+import android.util.Log
 
 /**
  * Shell/CI control channel, independent of any activity lifecycle (a
@@ -13,19 +15,34 @@ import android.content.Intent
  * everyone else:
  *
  *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *       -a net.uvpn.android.IMPORT --es config_b64 <blob> [--es profile <name>]
+ *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
  *       -a net.uvpn.android.CONNECT --es profile <name>
+ *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *       -a net.uvpn.android.ADD --es profile <name>
+ *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *       -a net.uvpn.android.REMOVE --es profile <name>
  *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
  *       -a net.uvpn.android.DISCONNECT
  *
- * CONNECT requires the VPN consent to exist already (e.g.
- * `appops set net.uvpn.android ACTIVATE_VPN allow`, or a prior
- * user-approved connect) — a receiver cannot show the consent dialog.
+ * IMPORT only stores the profile (base64 config text, default name
+ * "imported"); connect it with CONNECT.  CONNECT requires the VPN consent
+ * to exist already (e.g. `appops set net.uvpn.android ACTIVATE_VPN allow`,
+ * or a prior user-approved connect) — a receiver cannot show the consent
+ * dialog.
  */
 class ControlReceiver : BroadcastReceiver() {
+
+    companion object {
+        const val ACTION_IMPORT = "net.uvpn.android.IMPORT"
+        const val EXTRA_CONFIG_B64 = "config_b64"
+        private const val TAG = "UvpnControl"
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         val svc = Intent(context, UvpnVpnService::class.java)
         when (intent.action) {
+            ACTION_IMPORT -> importProfile(context, intent)
             UvpnVpnService.ACTION_CONNECT -> {
                 svc.action = UvpnVpnService.ACTION_CONNECT
                 intent.getStringExtra(UvpnVpnService.EXTRA_PROFILE)
@@ -49,5 +66,29 @@ class ControlReceiver : BroadcastReceiver() {
                 context.startService(svc)
             }
         }
+    }
+
+    /** Store a base64-encoded profile under the given (or default) name. */
+    private fun importProfile(context: Context, intent: Intent) {
+        val blob = intent.getStringExtra(EXTRA_CONFIG_B64)
+        if (blob.isNullOrEmpty()) {
+            Log.w(TAG, "import: missing $EXTRA_CONFIG_B64")
+            return
+        }
+        val text = try {
+            String(Base64.decode(blob, Base64.DEFAULT), Charsets.UTF_8)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "import: $EXTRA_CONFIG_B64 is not valid base64")
+            return
+        }
+        if (text.isBlank()) {
+            Log.w(TAG, "import: empty profile")
+            return
+        }
+        val name = intent.getStringExtra(UvpnVpnService.EXTRA_PROFILE)
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: "imported"
+        ProfileStore(context).put(name, text)
+        UvpnState.selectedProfile.postValue(name)
+        Log.i(TAG, "import: stored profile \"$name\"")
     }
 }

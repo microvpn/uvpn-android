@@ -163,8 +163,12 @@ mkprofile 1195 nodeC "$CONF_B"
 
 # --- connect profile A --------------------------------------------------- #
 echo "[ms-e2e] Connecting profile A (server 1)..."
-"$ADB" shell am start -n net.uvpn.android/.MainActivity \
-    --es profile A --es config_b64 "$(base64 -w0 "$CONF_A")" >/dev/null
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.IMPORT --es profile A \
+    --es config_b64 "$(base64 -w0 "$CONF_A")" >/dev/null
+"$ADB" shell am start -n net.uvpn.android/.MainActivity >/dev/null
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.CONNECT --es profile A >/dev/null
 
 deadline=$(( $(date +%s) + CONNECT_TIMEOUT ))
 while ! grep -q "Peer Connection Initiated" "$S1_LOG" 2>/dev/null; do
@@ -180,10 +184,9 @@ echo "[ms-e2e] Profile A up (10.99.0.2)."
 
 # --- store profile B, then ADD it to the live session -------------------- #
 echo "[ms-e2e] Importing profile B and adding it to the session..."
-"$ADB" shell am start -n net.uvpn.android/.MainActivity \
-    --es profile B --es config_b64 "$(base64 -w0 "$CONF_B")" >/dev/null
-sleep 3
-"$ADB" shell input keyevent KEYCODE_BACK || true   # dismiss the add/switch dialog
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.IMPORT --es profile B \
+    --es config_b64 "$(base64 -w0 "$CONF_B")" >/dev/null
 "$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
     -a net.uvpn.android.ADD --es profile B >/dev/null
 

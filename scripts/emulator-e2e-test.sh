@@ -183,9 +183,16 @@ $(cat "$CERTS_DIR/tc.key")
 </tls-crypt>
 EOF
 
-echo "[emu-e2e] Launching app with the profile..."
-"$ADB" shell am start -n net.uvpn.android/.MainActivity \
+echo "[emu-e2e] Importing the profile and connecting..."
+# import via the DUMP-guarded ControlReceiver (the exported MainActivity
+# takes no profile/connect extras), bring the app to the foreground, then
+# connect with a CONNECT broadcast
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.IMPORT --es profile imported \
     --es config_b64 "$(base64 -w0 "$CONF")" >/dev/null
+"$ADB" shell am start -n net.uvpn.android/.MainActivity >/dev/null
+"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+    -a net.uvpn.android.CONNECT --es profile imported >/dev/null
 
 # --- wait for the tunnel ---------------------------------------------- #
 echo "[emu-e2e] Waiting for handshake + establish (up to ${CONNECT_TIMEOUT}s)..."
