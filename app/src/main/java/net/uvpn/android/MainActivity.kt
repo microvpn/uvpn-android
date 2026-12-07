@@ -9,7 +9,6 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.util.Base64
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -23,12 +22,12 @@ import net.uvpn.android.databinding.ActivityMainBinding
 
 /**
  * Hosts the three tabs (Connection / Profiles / Log) and owns everything
- * that needs an Activity: the VPN consent flow, the credentials prompt for
- * bare `auth-user-pass` profiles, and the headless/CI intent hooks.
+ * that needs an Activity: the VPN consent flow and the credentials prompt
+ * for bare `auth-user-pass` profiles.
  *
- * CI hooks (scripts/emulator-e2e-test.sh):
- *   --es config_b64 <blob> [--es profile <name>]   import + connect
- *   --es action disconnect                          disconnect
+ * This activity is exported (launcher entry), so it trusts NO intent
+ * extras: any app can start it.  Shell/CI control (import, connect,
+ * disconnect) goes through the DUMP-guarded [ControlReceiver].
  */
 class MainActivity : AppCompatActivity() {
 
@@ -139,12 +138,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleHeadlessExtras(intent: Intent) {
-        intent.getStringExtra("config_b64")?.let { blob ->
-            val name = intent.getStringExtra("profile") ?: "imported"
-            store.put(name, String(Base64.decode(blob, Base64.DEFAULT)))
-            UvpnState.selectedProfile.value = name
-            requestConnect(name)
-        }
         // home-screen shortcut tap: connect to the named profile, then
         // drop the app to the background once the tunnel is up
         intent.getStringExtra(EXTRA_CONNECT_PROFILE)?.let { name ->
@@ -152,8 +145,6 @@ class MainActivity : AppCompatActivity() {
             backgroundOnConnect = true
             requestConnect(name)
         }
-        if (intent.getStringExtra("action") == "disconnect")
-            requestDisconnect()
     }
 
     // --- public API used by the fragments ---
