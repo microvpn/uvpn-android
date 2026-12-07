@@ -46,6 +46,35 @@ object ConfigMerge {
      *  parsed as config directives (config injection). */
     fun credentialSafe(s: String) = s.none { it == '\n' || it == '\r' || it == '\u0000' }
 
+    /** Directives the embedded engine must never take from profile text:
+     *  `tun-fd N` would make it adopt an arbitrary fd of this process as its
+     *  tun, `config PATH` would include another file. */
+    private val UNSAFE_DIRECTIVES = setOf("tun-fd", "config")
+    // uvpn's parser resumes parsing right after an inline block's closing
+    // tag, so "</cert>config x" is a "config x" line: check that tail too.
+    private val CLOSING_TAG = Regex("^(</[^>]*>)(.*)$")
+
+    /**
+     * @config with every top-level `tun-fd` / `config` directive removed
+     * (mirroring uvpn's config-file tokenizer: trimmed line, first
+     * space/tab-separated token, exact name); [onDrop] is told each dropped
+     * directive.  Inside `<connection>` blocks uvpn rejects both as unknown
+     * directives anyway.
+     */
+    fun dropUnsafeDirectives(config: String, onDrop: (String) -> Unit): String =
+        config.split('\n').joinToString("\n") { line ->
+            val m = CLOSING_TAG.find(line)
+            val keep = m?.groupValues?.get(1) ?: ""
+            val rest = m?.groupValues?.get(2) ?: line
+            val opt = rest.trim().split(' ', '\t').first()
+            if (opt in UNSAFE_DIRECTIVES) {
+                onDrop(opt)
+                keep
+            } else {
+                line
+            }
+        }
+
     private fun slug(name: String) = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     /** host[:port] of a profile's single remote (for duplicate detection). */

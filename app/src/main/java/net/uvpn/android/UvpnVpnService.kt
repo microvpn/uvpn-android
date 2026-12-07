@@ -259,7 +259,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             if (dirs.isNotEmpty() && !hasRedirectGateway(text))
                 text += "\n$dirs"
         }
-        confFile.writeText(text)
+        writeEngineConfig(text)
 
         val rc = UvpnNative.start(confFile.absolutePath)
         if (rc != 0) {
@@ -333,8 +333,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         val merged = ConfigMerge.buildMergedConfig(
             active, filesDir, sessionCreds, mergedRedirectDirectives())
         credFiles = merged.credFiles
-        currentConfig = merged.config
-        File(filesDir, "uvpn.conf").writeText(merged.config)
+        currentConfig = writeEngineConfig(merged.config)
         log("uvpn: adding server $label to the session")
         UvpnNative.reload()
         postActive()
@@ -354,6 +353,19 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             v6 = v6 || o.redirectV6
         }
         return ProfileOptions(v4, v6).toDirectives()
+    }
+
+    /**
+     * Write @text as the engine's uvpn.conf, minus the directives that are
+     * unsafe in the embedded engine (`tun-fd`, `config`; each dropped one is
+     * logged).  Returns the text actually written.
+     */
+    private fun writeEngineConfig(text: String): String {
+        val safe = ConfigMerge.dropUnsafeDirectives(text) {
+            log("uvpn: ignoring '$it' directive from the profile (not allowed in the app)")
+        }
+        File(filesDir, "uvpn.conf").writeText(safe)
+        return safe
     }
 
     /**
@@ -402,8 +414,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         val stale = credFiles - merged.credFiles.toSet()
         stale.forEach { runCatching { it.delete() } }
         credFiles = merged.credFiles
-        currentConfig = merged.config
-        File(filesDir, "uvpn.conf").writeText(merged.config)
+        currentConfig = writeEngineConfig(merged.config)
         log("uvpn: removing server $label from the session")
         UvpnNative.reload()
         postActive()
