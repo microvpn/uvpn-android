@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
+import android.net.VpnService
 import android.util.Log
 
 /**
@@ -44,6 +45,14 @@ class ControlReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_IMPORT -> importProfile(context, intent)
             UvpnVpnService.ACTION_CONNECT -> {
+                // prepare() is what makes this app the system's current VPN
+                // package; without it establish() returns null even when the
+                // consent (appop) is granted.  A non-null result means the
+                // user still has to consent, which only an activity can ask.
+                if (VpnService.prepare(context) != null) {
+                    Log.w(TAG, "connect: VPN consent missing, open the app once")
+                    return
+                }
                 svc.action = UvpnVpnService.ACTION_CONNECT
                 intent.getStringExtra(UvpnVpnService.EXTRA_PROFILE)
                     ?.let { svc.putExtra(UvpnVpnService.EXTRA_PROFILE, it) }
