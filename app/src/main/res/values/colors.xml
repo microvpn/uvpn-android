@@ -20,21 +20,7 @@
     <color name="card_fill">#0EFFFFFF</color>
     <color name="card_border">#12FFFFFF</color>
     <color name="separator">#0FFFFFFF</color>
-    <color name="row_selected">#0AFFFFFF</color>
     <color name="row_expanded">#09FFFFFF</color>
     <color name="neutral_fill">#0FFFFFFF</color>
-    <color name="neutral_pressed">#1CFFFFFF</color>
     <color name="neutral_border">#29FFFFFF</color>
-
-    <color name="brand">#2E5BFF</color>
-    <color name="brand_dark">#1E3FB8</color>
-    <color name="on_brand">#FFFFFF</color>
-
-    <color name="state_connected">#1E8E3E</color>
-    <color name="state_connecting">#E8830C</color>
-    <color name="state_disconnected">#9AA0A6</color>
-    <color name="state_error">#D93025</color>
-
-    <color name="rx_accent">#1E8E3E</color>
-    <color name="tx_accent">#2E5BFF</color>
 </resources>
