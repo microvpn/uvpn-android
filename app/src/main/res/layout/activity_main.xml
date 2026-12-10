@@ -23,7 +23,7 @@
         android:paddingTop="40dp"
         android:paddingBottom="8dp">
 
-        <net.uvpn.android.DiamondLogoView
+        <io.uvpn.android.DiamondLogoView
             android:id="@+id/orb"
             android:layout_width="140dp"
             android:layout_height="140dp"
@@ -57,14 +57,14 @@
 
         <androidx.fragment.app.FragmentContainerView
             android:id="@+id/profiles_section"
-            android:name="net.uvpn.android.ProfilesFragment"
+            android:name="io.uvpn.android.ProfilesFragment"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="30dp" />
 
         <androidx.fragment.app.FragmentContainerView
             android:id="@+id/session_section"
-            android:name="net.uvpn.android.ConnectionFragment"
+            android:name="io.uvpn.android.ConnectionFragment"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="30dp"

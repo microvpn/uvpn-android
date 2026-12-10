@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -42,10 +42,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     enum class State { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING }
 
     companion object {
-        const val ACTION_CONNECT = "net.uvpn.android.CONNECT"
-        const val ACTION_ADD = "net.uvpn.android.ADD" // add a server to the live session
-        const val ACTION_REMOVE = "net.uvpn.android.REMOVE" // drop one server from it
-        const val ACTION_DISCONNECT = "net.uvpn.android.DISCONNECT"
+        const val ACTION_CONNECT = "io.uvpn.android.CONNECT"
+        const val ACTION_ADD = "io.uvpn.android.ADD" // add a server to the live session
+        const val ACTION_REMOVE = "io.uvpn.android.REMOVE" // drop one server from it
+        const val ACTION_DISCONNECT = "io.uvpn.android.DISCONNECT"
         const val EXTRA_CONFIG = "config"        // raw profile text
         const val EXTRA_PROFILE = "profile"      // name in the ProfileStore
         const val EXTRA_USERNAME = "username"    // auth-user-pass (bare directive)

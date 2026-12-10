@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import android.Manifest
 import android.app.NotificationManager
@@ -25,7 +25,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
-import net.uvpn.android.databinding.ActivityMainBinding
+import io.uvpn.android.databinding.ActivityMainBinding
 
 /**
  * The one screen: the logo as status orb, the profile and its status, the

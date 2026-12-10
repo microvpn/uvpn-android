@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import android.content.Intent
 import android.os.Bundle
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
-import net.uvpn.android.databinding.ActivityLogBinding
+import io.uvpn.android.databinding.ActivityLogBinding
 
 /** The engine's live log, with share and clear. */
 class LogActivity : AppCompatActivity() {

@@ -22,7 +22,7 @@
         android:paddingTop="8dp"
         android:paddingBottom="12dp">
 
-        <net.uvpn.android.DiamondLogoView
+        <io.uvpn.android.DiamondLogoView
             android:id="@+id/sheet_mark"
             android:layout_width="22dp"
             android:layout_height="22dp"

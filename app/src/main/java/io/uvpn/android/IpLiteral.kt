@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Clavenza Srl
  * Author: Antonio Quartulli <antonio@clavenza.it>
  */
-package net.uvpn.android
+package io.uvpn.android
 
 import java.net.InetAddress
 

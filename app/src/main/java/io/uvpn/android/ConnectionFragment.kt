@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -12,8 +12,8 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
-import net.uvpn.android.databinding.FragmentConnectionBinding
-import net.uvpn.android.databinding.ItemPeerBinding
+import io.uvpn.android.databinding.FragmentConnectionBinding
+import io.uvpn.android.databinding.ItemPeerBinding
 
 /** The session part of the main screen: download and upload now and in
  *  total, the last minute of traffic, and the session's peers. */

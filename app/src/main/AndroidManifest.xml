@@ -56,11 +56,11 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="net.uvpn.android.IMPORT" />
-                <action android:name="net.uvpn.android.CONNECT" />
-                <action android:name="net.uvpn.android.ADD" />
-                <action android:name="net.uvpn.android.REMOVE" />
-                <action android:name="net.uvpn.android.DISCONNECT" />
+                <action android:name="io.uvpn.android.IMPORT" />
+                <action android:name="io.uvpn.android.CONNECT" />
+                <action android:name="io.uvpn.android.ADD" />
+                <action android:name="io.uvpn.android.REMOVE" />
+                <action android:name="io.uvpn.android.DISCONNECT" />
             </intent-filter>
         </receiver>
 

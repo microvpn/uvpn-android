@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import net.uvpn.android.databinding.ActivityProfileOptionsBinding
+import io.uvpn.android.databinding.ActivityProfileOptionsBinding
 
 /**
  * Per-profile options window (opened from the profile menu's "Options" item).

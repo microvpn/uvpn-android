@@ -38,7 +38,7 @@ if (uploadPropsFile != null && uploadMissing.isNotEmpty()) {
 val canSign = uploadPropsFile != null && uploadMissing.isEmpty()
 
 android {
-    namespace = "net.uvpn.android"
+    namespace = "io.uvpn.android"
     compileSdk = 36
 
     defaultConfig {

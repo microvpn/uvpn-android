@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import android.app.Activity
 import android.content.Context
@@ -22,9 +22,9 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import net.uvpn.android.databinding.FragmentProfilesBinding
-import net.uvpn.android.databinding.ItemProfileBinding
-import net.uvpn.android.databinding.SheetProfileBinding
+import io.uvpn.android.databinding.FragmentProfilesBinding
+import io.uvpn.android.databinding.ItemProfileBinding
+import io.uvpn.android.databinding.SheetProfileBinding
 
 /** The profiles card of the main screen: tapping a row makes it the profile
  *  Connect uses; ⋮ or a long press opens its actions (connect, edit,

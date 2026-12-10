@@ -187,12 +187,12 @@ echo "[emu-e2e] Importing the profile and connecting..."
 # import via the DUMP-guarded ControlReceiver (the exported MainActivity
 # takes no profile/connect extras), bring the app to the foreground, then
 # connect with a CONNECT broadcast
-"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
-    -a net.uvpn.android.IMPORT --es profile imported \
+"$ADB" shell am broadcast -n io.uvpn.android/.ControlReceiver \
+    -a io.uvpn.android.IMPORT --es profile imported \
     --es config_b64 "$(base64 -w0 "$CONF")" >/dev/null
-"$ADB" shell am start -n io.uvpn.android/net.uvpn.android.MainActivity >/dev/null
-"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
-    -a net.uvpn.android.CONNECT --es profile imported >/dev/null
+"$ADB" shell am start -n io.uvpn.android/.MainActivity >/dev/null
+"$ADB" shell am broadcast -n io.uvpn.android/.ControlReceiver \
+    -a io.uvpn.android.CONNECT --es profile imported >/dev/null
 
 # --- wait for the tunnel ---------------------------------------------- #
 echo "[emu-e2e] Waiting for handshake + establish (up to ${CONNECT_TIMEOUT}s)..."
@@ -274,8 +274,8 @@ echo "[emu-e2e] Routed forwarding OK (Android guest -> 172.16.88.1 through the s
 # --- clean disconnect -------------------------------------------------- #
 echo
 echo "[emu-e2e] --- Clean disconnect (via ControlReceiver) ---"
-"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
-    -a net.uvpn.android.DISCONNECT >/dev/null
+"$ADB" shell am broadcast -n io.uvpn.android/.ControlReceiver \
+    -a io.uvpn.android.DISCONNECT >/dev/null
 ok=0
 for _ in $(seq 1 20); do
     "$ADB" logcat -d 2>/dev/null | grep -q "engine stopped" && { ok=1; break; }

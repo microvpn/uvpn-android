@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,16 +15,16 @@ import android.util.Log
  * by android.permission.DUMP — held by the adb shell, signature-level for
  * everyone else:
  *
- *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
- *       -a net.uvpn.android.IMPORT --es config_b64 <blob> [--es profile <name>]
- *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
- *       -a net.uvpn.android.CONNECT --es profile <name>
- *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
- *       -a net.uvpn.android.ADD --es profile <name>
- *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
- *       -a net.uvpn.android.REMOVE --es profile <name>
- *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
- *       -a net.uvpn.android.DISCONNECT
+ *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
+ *       -a io.uvpn.android.IMPORT --es config_b64 <blob> [--es profile <name>]
+ *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
+ *       -a io.uvpn.android.CONNECT --es profile <name>
+ *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
+ *       -a io.uvpn.android.ADD --es profile <name>
+ *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
+ *       -a io.uvpn.android.REMOVE --es profile <name>
+ *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
+ *       -a io.uvpn.android.DISCONNECT
  *
  * IMPORT only stores the profile (base64 config text, default name
  * "imported"); connect it with CONNECT.  CONNECT requires the VPN consent
@@ -35,7 +35,7 @@ import android.util.Log
 class ControlReceiver : BroadcastReceiver() {
 
     companion object {
-        const val ACTION_IMPORT = "net.uvpn.android.IMPORT"
+        const val ACTION_IMPORT = "io.uvpn.android.IMPORT"
         const val EXTRA_CONFIG_B64 = "config_b64"
         private const val TAG = "UvpnControl"
     }

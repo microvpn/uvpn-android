@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-package net.uvpn.android
+package io.uvpn.android
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData

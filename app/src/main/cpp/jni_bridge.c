@@ -51,7 +51,7 @@ void uvpn_request_reload(void);
 void uvpn_submit_cr_response(const char *text);
 
 static JavaVM *g_vm;
-static jclass g_cls; /* net.uvpn.android.UvpnNative (global ref) */
+static jclass g_cls; /* io.uvpn.android.UvpnNative (global ref) */
 static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
 	g_on_addr_del, g_on_route_del, g_on_dns_add, g_on_redirect_gw,
 	g_on_configured, g_on_server_info, g_on_stats, g_on_peer_status,
@@ -462,7 +462,7 @@ static void *uvpn_thread(void *arg)
 /* Java -> native entry points                                          */
 /* ------------------------------------------------------------------ */
 
-JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_start(
+JNIEXPORT jint JNICALL Java_io_uvpn_android_UvpnNative_start(
 	JNIEnv *env, jclass cls, jstring config_path)
 {
 	(void)cls;
@@ -496,8 +496,8 @@ JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_start(
 	return 0;
 }
 
-JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_stop(JNIEnv *env,
-							     jclass cls)
+JNIEXPORT void JNICALL Java_io_uvpn_android_UvpnNative_stop(JNIEnv *env,
+							    jclass cls)
 {
 	(void)env;
 	(void)cls;
@@ -508,15 +508,15 @@ JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_stop(JNIEnv *env,
  * set (add/remove remotes) without disturbing unchanged sessions.  The
  * service rewrites uvpn.conf first (a merged multi-<connection> config).
  */
-JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_reload(JNIEnv *env,
-							       jclass cls)
+JNIEXPORT void JNICALL Java_io_uvpn_android_UvpnNative_reload(JNIEnv *env,
+							      jclass cls)
 {
 	(void)env;
 	(void)cls;
 	uvpn_request_reload();
 }
 
-JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_attachTunFd(
+JNIEXPORT jint JNICALL Java_io_uvpn_android_UvpnNative_attachTunFd(
 	JNIEnv *env, jclass cls, jint fd)
 {
 	(void)env;
@@ -525,7 +525,7 @@ JNIEXPORT jint JNICALL Java_net_uvpn_android_UvpnNative_attachTunFd(
 }
 
 /* crtext: deliver the code the user typed; uvpn sends it as CR_RESPONSE. */
-JNIEXPORT void JNICALL Java_net_uvpn_android_UvpnNative_crResponse(
+JNIEXPORT void JNICALL Java_io_uvpn_android_UvpnNative_crResponse(
 	JNIEnv *env, jclass cls, jstring text)
 {
 	(void)cls;
@@ -548,7 +548,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 	if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK)
 		return JNI_ERR;
 
-	jclass cls = (*env)->FindClass(env, "net/uvpn/android/UvpnNative");
+	jclass cls = (*env)->FindClass(env, "io/uvpn/android/UvpnNative");
 
 	if (!cls)
 		return JNI_ERR;
