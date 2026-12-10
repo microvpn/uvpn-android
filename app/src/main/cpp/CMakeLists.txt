@@ -45,8 +45,19 @@ add_library(uvpn SHARED
     ${UVPN_ROOT}/src/crypto.c
     ${UVPN_ROOT}/src/rawkey.c
     ${UVPN_ROOT}/src/session.c
-    ${UVPN_ROOT}/src/transport.c
     ${UVPN_ROOT}/src/log.c)
+
+# The transport sockets are moving from uvpn (transport.c) into libdco
+# (socket.c): the two changes land as a pair (microvpn/libdco#1 and
+# microvpn/uvpn#1).  Build whichever side the sibling checkouts have, so this
+# list works before and after; once both are merged, make socket.c
+# unconditional above and drop transport.c.
+if(EXISTS "${LIBDCO_ROOT}/src/socket.c")
+    target_sources(uvpn PRIVATE ${LIBDCO_ROOT}/src/socket.c)
+endif()
+if(EXISTS "${UVPN_ROOT}/src/transport.c")
+    target_sources(uvpn PRIVATE ${UVPN_ROOT}/src/transport.c)
+endif()
 
 target_include_directories(uvpn PRIVATE
     ${UVPN_ROOT}/src
