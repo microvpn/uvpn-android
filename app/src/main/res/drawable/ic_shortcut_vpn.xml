@@ -1,13 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Home-screen shortcut: the diamond on a dark disc -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp"
     android:height="48dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
+    android:viewportWidth="48"
+    android:viewportHeight="48">
     <path
-        android:fillColor="#2E5BFF"
-        android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12L21,5l-9,-4z" />
+        android:pathData="M24,0 A24,24 0 1,1 23.99,0 Z"
+        android:fillColor="#1C1C1C" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M12,7a2.2,2.2 0,0 0,-1 4.16V14h2v-2.84A2.2,2.2 0,0 0,12 7z" />
+        android:pathData="M24,11 L37,24 L24,37 L11,24 Z"
+        android:strokeColor="#00FF9C"
+        android:strokeWidth="2" />
+    <path
+        android:pathData="M24,18.4 L29.6,24 L24,29.6 L18.4,24 Z"
+        android:fillColor="#28D8FF" />
 </vector>

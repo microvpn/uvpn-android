@@ -817,7 +817,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         return Notification.Builder(this, CHANNEL)
             .setContentTitle(profileName ?: "uvpn")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_uvpn)
             .setContentIntent(openApp)
             .addAction(Notification.Action.Builder(null, "Disconnect", disconnect).build())
             .setOngoing(true)
