@@ -218,7 +218,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val idle = phase == Phase.IDLE || phase == Phase.NO_PROFILES
-        binding.profilesSection.visibility = if (idle) View.VISIBLE else View.GONE
+        binding.profilesSection.visibility = if (phase == Phase.IDLE) View.VISIBLE else View.GONE
         binding.sessionSection.visibility = if (idle) View.GONE else View.VISIBLE
 
         ticker.removeCallbacksAndMessages(null)

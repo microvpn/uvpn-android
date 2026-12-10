@@ -25,5 +25,6 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/text_dim</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Uvpn.BottomSheet</item>
     </style>
 </resources>

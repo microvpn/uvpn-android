@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.view.LayoutInflater
 import android.widget.EditText
 import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -18,17 +19,23 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.fragment.app.Fragment
-import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import net.uvpn.android.databinding.FragmentProfilesBinding
+import net.uvpn.android.databinding.ItemProfileBinding
+import net.uvpn.android.databinding.SheetProfileBinding
 
-/** The Profiles tab: list, import (.ovpn), create/edit/rename/delete, and
- *  connect.  Tapping a profile selects it and jumps to the Connection tab. */
+/** The profiles card of the main screen: tapping a row makes it the profile
+ *  Connect uses; ⋮ or a long press opens its actions (connect, edit,
+ *  options, home-screen shortcut, rename, delete); "Add a profile…" imports
+ *  an .ovpn file or starts a new one. */
 class ProfilesFragment : Fragment() {
 
     private var _b: FragmentProfilesBinding? = null
     private val b get() = _b!!
     private lateinit var store: ProfileStore
-    private lateinit var adapter: ProfileAdapter
+    private var shown: List<String>? = null
+    private val rows = mutableListOf<ItemProfileBinding>()
 
     // ACTION_GET_CONTENT (not OpenDocument/ACTION_OPEN_DOCUMENT) so the
     // chooser also offers third-party file managers (CX File Explorer,
@@ -58,16 +65,7 @@ class ProfilesFragment : Fragment() {
 
     override fun onViewCreated(view: View, s: Bundle?) {
         store = ProfileStore(requireContext())
-        adapter = ProfileAdapter(
-            onClick = { name ->
-                UvpnState.selectedProfile.value = name
-                (activity as? MainActivity)?.requestConnect(name)
-            },
-            onMenu = { name, anchor -> showMenu(name, anchor) },
-        )
-        b.profilesList.layoutManager = LinearLayoutManager(requireContext())
-        b.profilesList.adapter = adapter
-        b.fabAdd.setOnClickListener { showAddMenu(it) }
+        b.addProfile.setOnClickListener { showAddMenu(it) }
         UvpnState.selectedProfile.observe(viewLifecycleOwner) { refresh() }
     }
 
@@ -79,21 +77,41 @@ class ProfilesFragment : Fragment() {
     private fun refresh() {
         if (_b == null) return
         val names = store.names()
-        b.emptyLabel.visibility = if (names.isEmpty()) View.VISIBLE else View.GONE
-        adapter.submit(
-            names.map { it to remotesLabel(store.get(it) ?: "") },
-            UvpnState.selectedProfile.value
-        )
+        val selected = UvpnState.selectedProfile.value ?: names.firstOrNull()
+        // same profiles: update in place, keeping focus on the tapped row
+        if (names != shown) {
+            shown = names
+            rows.clear()
+            b.profilesRows.removeAllViews()
+            names.forEachIndexed { i, name ->
+                if (i > 0) layoutInflater.inflate(R.layout.item_separator, b.profilesRows)
+                val row = ItemProfileBinding.inflate(layoutInflater, b.profilesRows, true)
+                row.profileName.text = name
+                row.profileRow.setOnClickListener { UvpnState.selectedProfile.value = name }
+                row.profileRow.setOnLongClickListener { showActions(name); true }
+                row.profileMenu.contentDescription = "Actions for $name"
+                row.profileMenu.setOnClickListener { showActions(name) }
+                rows.add(row)
+            }
+        }
+        names.forEachIndexed { i, name ->
+            val row = rows[i]
+            val remote = remotesLabel(store.get(name) ?: "") ?: "no server"
+            row.profileRemote.text = remote
+            row.profileMark.setRowSelected(name == selected)
+            row.profileRow.isSelected = name == selected
+            row.profileRow.contentDescription = "$name, $remote"
+        }
     }
 
     fun showAddMenu(anchor: View) {
         PopupMenu(requireContext(), anchor).apply {
-            menu.add("Import .ovpn file")
-            menu.add("New profile")
+            menu.add(0, MENU_IMPORT, 0, "Import .ovpn file")
+            menu.add(0, MENU_NEW, 1, "New profile")
             setOnMenuItemClickListener { item ->
-                when (item.title) {
-                    "Import .ovpn file" -> launchImport()
-                    "New profile" -> (activity as? MainActivity)?.openEditor(null)
+                when (item.itemId) {
+                    MENU_IMPORT -> launchImport()
+                    MENU_NEW -> (activity as? MainActivity)?.openEditor(null)
                 }
                 true
             }
@@ -101,39 +119,39 @@ class ProfilesFragment : Fragment() {
         }
     }
 
-    private fun showMenu(name: String, anchor: View) {
-        // this profile is the active connection (so offer Disconnect) when
-        // the engine is up and it's the selected one
-        val active = UvpnState.state.value != UvpnVpnService.State.DISCONNECTED &&
-            UvpnState.selectedProfile.value == name
-        PopupMenu(requireContext(), anchor).apply {
-            menu.add(if (active) "Disconnect" else "Connect")
-            menu.add("Edit")
-            menu.add("Options")
-            menu.add("Add to home")
-            menu.add("Rename")
-            menu.add("Delete")
-            setOnMenuItemClickListener { item ->
-                when (item.title) {
-                    "Connect" -> (activity as? MainActivity)?.requestConnect(name)
-                    "Disconnect" -> (activity as? MainActivity)?.requestDisconnect()
-                    "Edit" -> (activity as? MainActivity)?.openEditor(name)
-                    "Options" -> startActivity(
-                        Intent(requireContext(), ProfileOptionsActivity::class.java)
-                            .putExtra(ProfileOptionsActivity.EXTRA_NAME, name))
-                    "Add to home" -> addToHome(name)
-                    "Rename" -> promptName(name) { newName ->
-                        store.rename(name, newName)
-                        if (UvpnState.selectedProfile.value == name)
-                            UvpnState.selectedProfile.value = newName
-                        refresh()
-                    }
-                    "Delete" -> confirmDelete(name)
-                }
-                true
-            }
-            show()
+    /** A profile's actions, in a bottom sheet. */
+    private fun showActions(name: String) {
+        val main = activity as? MainActivity ?: return
+        val dialog = BottomSheetDialog(requireContext())
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+        val sheet = SheetProfileBinding.inflate(layoutInflater)
+        sheet.sheetName.text = name
+        sheet.sheetRemote.text = remotesLabel(store.get(name) ?: "") ?: "no server"
+        sheet.sheetMark.setRowSelected(name == UvpnState.selectedProfile.value)
+
+        fun act(v: TextView, f: () -> Unit) {
+            v.setOnClickListener { dialog.dismiss(); f() }
+            v.announceAsButton()
         }
+        act(sheet.actConnect) { main.requestConnect(name) }
+        act(sheet.actEdit) { main.openEditor(name) }
+        act(sheet.actOptions) {
+            startActivity(Intent(requireContext(), ProfileOptionsActivity::class.java)
+                .putExtra(ProfileOptionsActivity.EXTRA_NAME, name))
+        }
+        act(sheet.actHome) { addToHome(name) }
+        act(sheet.actRename) {
+            promptName(name) { newName ->
+                store.rename(name, newName)
+                if (UvpnState.selectedProfile.value == name)
+                    UvpnState.selectedProfile.value = newName
+                refresh()
+            }
+        }
+        act(sheet.actDelete) { confirmDelete(name) }
+        dialog.setContentView(sheet.root)
+        dialog.show()
     }
 
     /** Ask the launcher to pin a home-screen icon that connects directly to
@@ -222,6 +240,11 @@ class ProfilesFragment : Fragment() {
     override fun onDestroyView() {
         _b = null
         super.onDestroyView()
+    }
+
+    private companion object {
+        const val MENU_IMPORT = 1
+        const val MENU_NEW = 2
     }
 }
 

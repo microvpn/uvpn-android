@@ -66,6 +66,47 @@
         <item name="android:textColor">@color/text</item>
     </style>
 
+    <!-- A hairline between rows of a card, inset from its edges -->
+    <style name="Uvpn.Separator" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:layout_marginEnd">12dp</item>
+        <item name="android:background">@color/separator</item>
+    </style>
+
+    <!-- One action in a bottom sheet: icon and label -->
+    <style name="Uvpn.SheetAction" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">52dp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">24dp</item>
+        <item name="android:paddingEnd">24dp</item>
+        <item name="android:drawablePadding">20dp</item>
+        <item name="android:drawableTint">@color/text_dim</item>
+        <item name="android:textAppearance">@style/TextAppearance.Uvpn.Body</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <!-- Bottom sheets and dialogs: a lighter grey, rounded -->
+    <style name="ThemeOverlay.Uvpn.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.Uvpn.BottomSheet</item>
+    </style>
+
+    <style name="Widget.Uvpn.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">@color/uvpn_dialog</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.Uvpn.Sheet</item>
+    </style>
+
+    <style name="ShapeAppearance.Uvpn.Sheet" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">20dp</item>
+        <item name="cornerSizeTopRight">20dp</item>
+        <item name="cornerSizeBottomLeft">0dp</item>
+        <item name="cornerSizeBottomRight">0dp</item>
+    </style>
+
     <!-- Connection-info table cells -->
     <style name="InfoLabel">
         <item name="android:layout_width">wrap_content</item>

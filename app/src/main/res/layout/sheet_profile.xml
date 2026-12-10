@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- A profile's actions, in a bottom sheet -->
+<androidx.core.widget.NestedScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingBottom="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="12dp">
+
+        <net.uvpn.android.DiamondLogoView
+            android:id="@+id/sheet_mark"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:importantForAccessibility="no"
+            app:logoStyle="row_unselected" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="16dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/sheet_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityHeading="true"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Uvpn.Heading" />
+
+            <TextView
+                android:id="@+id/sheet_remote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Uvpn.Small" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <View style="@style/Uvpn.Separator" />
+
+    <TextView android:id="@+id/act_connect" style="@style/Uvpn.SheetAction"
+        android:drawableStart="@drawable/ic_power" android:text="Connect" />
+    <TextView android:id="@+id/act_edit" style="@style/Uvpn.SheetAction"
+        android:drawableStart="@drawable/ic_edit" android:text="Edit" />
+    <TextView android:id="@+id/act_options" style="@style/Uvpn.SheetAction"
+        android:drawableStart="@drawable/ic_tune" android:text="Options" />
+    <TextView android:id="@+id/act_home" style="@style/Uvpn.SheetAction"
+        android:drawableStart="@drawable/ic_home" android:text="Add to home screen" />
+    <TextView android:id="@+id/act_rename" style="@style/Uvpn.SheetAction"
+        android:drawableStart="@drawable/ic_rename" android:text="Rename" />
+
+    <View style="@style/Uvpn.Separator" />
+
+    <TextView android:id="@+id/act_delete" style="@style/Uvpn.SheetAction"
+        android:drawableStart="@drawable/ic_clear" android:text="Delete"
+        android:textColor="@color/danger"
+        android:drawableTint="@color/danger" />
+</LinearLayout>
+</androidx.core.widget.NestedScrollView>

@@ -27,7 +27,7 @@ class DiamondLogoView @JvmOverloads constructor(
 
     private enum class Style { ORB, ROW_SELECTED, ROW_UNSELECTED }
 
-    private val style: Style
+    private var style: Style
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outer = Path()
     private val inner = Path()
@@ -39,6 +39,14 @@ class DiamondLogoView @JvmOverloads constructor(
             field = value
             invalidate()
         }
+
+    /** For the row styles: filled when the profile is the selected one. */
+    fun setRowSelected(selected: Boolean) {
+        val s = if (selected) Style.ROW_SELECTED else Style.ROW_UNSELECTED
+        if (style == Style.ORB || style == s) return
+        style = s
+        invalidate()
+    }
 
     init {
         val a = context.obtainStyledAttributes(attrs, R.styleable.DiamondLogoView)
