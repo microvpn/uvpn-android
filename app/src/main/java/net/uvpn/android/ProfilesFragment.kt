@@ -143,6 +143,11 @@ class ProfilesFragment : Fragment() {
         act(sheet.actHome) { addToHome(name) }
         act(sheet.actRename) {
             promptName(name) { newName ->
+                if (newName == name) return@promptName
+                if (store.get(newName) != null) {
+                    toast("A profile named \"$newName\" already exists")
+                    return@promptName
+                }
                 store.rename(name, newName)
                 if (UvpnState.selectedProfile.value == name)
                     UvpnState.selectedProfile.value = newName
