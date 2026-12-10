@@ -83,13 +83,22 @@ object UvpnState {
     // Home-screen shortcut: the profile ShortcutActivity (non-exported) asked
     // MainActivity to connect, consumed once.  In-process only, so other apps
     // cannot trigger a connect through the exported MainActivity.
+    // It expires: a request whose activity never started must not fire later.
     private var shortcutConnect: String? = null
+    private var shortcutConnectAt = 0L
+    private const val SHORTCUT_TTL_MS = 10_000L
 
     @Synchronized
-    fun requestShortcutConnect(profile: String) { shortcutConnect = profile }
+    fun requestShortcutConnect(profile: String) {
+        shortcutConnect = profile
+        shortcutConnectAt = android.os.SystemClock.elapsedRealtime()
+    }
 
     @Synchronized
-    fun takeShortcutConnect(): String? = shortcutConnect.also { shortcutConnect = null }
+    fun takeShortcutConnect(): String? {
+        val fresh = android.os.SystemClock.elapsedRealtime() - shortcutConnectAt < SHORTCUT_TTL_MS
+        return shortcutConnect.takeIf { fresh }.also { shortcutConnect = null }
+    }
 
     // Log: a bounded buffer exposed as one growing string so a freshly
     // opened Log tab shows recent history, not just lines since it opened.
