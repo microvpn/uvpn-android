@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- A card: a faint white layer over the dark background -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/card_fill" />
+    <stroke android:width="1dp" android:color="@color/card_border" />
+    <corners android:radius="8dp" />
+</shape>

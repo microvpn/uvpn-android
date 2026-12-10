@@ -1,11 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <resources>
-    <style name="Theme.Uvpn" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/brand</item>
-        <item name="colorPrimaryDark">@color/brand_dark</item>
-        <item name="colorOnPrimary">@color/on_brand</item>
-        <item name="colorSecondary">@color/brand</item>
-        <item name="colorOnSecondary">@color/on_brand</item>
+    <!-- Dark only, like the desktop client -->
+    <style name="Theme.Uvpn" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">@color/on_accent</item>
+        <item name="colorPrimaryContainer">@color/accent</item>
+        <item name="colorOnPrimaryContainer">@color/on_accent</item>
+        <item name="colorSecondary">@color/download</item>
+        <item name="colorOnSecondary">@color/on_accent</item>
+        <item name="colorError">@color/danger</item>
+        <item name="colorSurface">@color/uvpn_bg</item>
+        <item name="colorOnSurface">@color/text</item>
+        <item name="colorOnSurfaceVariant">@color/text_dim</item>
+        <item name="colorSurfaceContainer">@color/uvpn_dialog</item>
+        <item name="colorSurfaceContainerHigh">@color/uvpn_dialog</item>
+        <item name="colorSurfaceContainerHighest">@color/uvpn_dialog</item>
+        <item name="colorOutline">@color/neutral_border</item>
+        <item name="colorOutlineVariant">@color/card_border</item>
+        <item name="android:colorBackground">@color/uvpn_bg</item>
+        <item name="android:windowBackground">@color/uvpn_bg</item>
+        <item name="android:statusBarColor">@color/uvpn_bg</item>
+        <item name="android:navigationBarColor">@color/uvpn_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_dim</item>
     </style>
 </resources>

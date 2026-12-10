@@ -1,6 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <resources>
+    <!-- Palette shared with the desktop client: dark only -->
+    <color name="uvpn_bg">#1C1C1C</color>
+    <color name="uvpn_dialog">#262626</color>
+    <color name="accent">#00FF9C</color>
+    <color name="on_accent">#0B1A13</color>
+    <color name="download">#28D8FF</color>
+    <color name="upload">#F0A35E</color>
+    <color name="warn">#F0C060</color>
+    <color name="idle">#8A8F98</color>
+    <color name="text">#FFFFFF</color>
+    <color name="text_dim">#A8ADB5</color>
+    <color name="label">#D9A8ADB5</color>
+    <color name="danger">#FF8A80</color>
+    <color name="log_text">#D6D9DF</color>
+
+    <!-- White overlays on the dark background -->
+    <color name="card_fill">#0EFFFFFF</color>
+    <color name="card_border">#12FFFFFF</color>
+    <color name="separator">#0FFFFFFF</color>
+    <color name="row_selected">#0AFFFFFF</color>
+    <color name="row_expanded">#09FFFFFF</color>
+    <color name="neutral_fill">#0FFFFFFF</color>
+    <color name="neutral_pressed">#1CFFFFFF</color>
+    <color name="neutral_border">#29FFFFFF</color>
+
     <color name="brand">#2E5BFF</color>
     <color name="brand_dark">#1E3FB8</color>
     <color name="on_brand">#FFFFFF</color>
