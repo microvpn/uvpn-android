@@ -39,12 +39,12 @@ val canSign = uploadPropsFile != null && uploadMissing.isEmpty()
 
 android {
     namespace = "net.uvpn.android"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.uvpn.android"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         ndk {
