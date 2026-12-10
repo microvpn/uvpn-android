@@ -18,3 +18,8 @@ fun View.announceAsButton() {
         }
     })
 }
+
+/** Expanded/collapsed and the like, read after the view's description. */
+fun View.stateDescriptionCompat(state: String) {
+    ViewCompat.setStateDescription(this, state)
+}

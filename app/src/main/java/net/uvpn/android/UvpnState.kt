@@ -40,7 +40,7 @@ object UvpnState {
         val timeoutSecs: Int,
     )
 
-    /** What one connected server pushed (its own section in the UI). */
+    /** What one server pushed: shown in its peer row's details. */
     data class ServerInfo(
         val server: String,
         val profile: String, // profile the server came from (falls back to server)
@@ -67,8 +67,6 @@ object UvpnState {
     val stateDetail = MutableLiveData("")
     val stats = MutableLiveData<Stats?>(null)
     val info = MutableLiveData<ConnInfo?>(null)
-    // One entry per connected server, in join order (empty when disconnected).
-    val serverInfos = MutableLiveData<List<ServerInfo>>(emptyList())
     // Every peer, refreshed with each stats poll (empty when disconnected).
     val peers = MutableLiveData<List<Peer>>(emptyList())
     val selectedProfile = MutableLiveData<String?>(null)
@@ -144,7 +142,6 @@ object UvpnState {
         stateDetail.postValue(detail)
         if (s == UvpnVpnService.State.DISCONNECTED) {
             resetTraffic()
-            serverInfos.postValue(emptyList())
             info.postValue(null)
             authPending.postValue(null)
             activeProfiles.postValue(emptyList())

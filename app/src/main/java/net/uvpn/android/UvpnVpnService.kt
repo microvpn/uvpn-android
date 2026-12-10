@@ -236,7 +236,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         established = false
         lastEstablishedKey = null
         serverInfo.clear()
-        UvpnState.serverInfos.postValue(emptyList())
         connectedSinceMs = 0L
         trafficSeen = false
         lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
@@ -280,22 +279,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private fun postActive() {
         UvpnState.activeProfiles.postValue(active.map { it.name })
-        rebuildServerInfos()
-    }
-
-    /**
-     * Publish one Connection-info section per active profile, in join order:
-     * a server appears the moment its connection is started (a "pending"
-     * entry with no address/routes yet) so the user can see and stop it before
-     * it completes; its real pushed config fills in when onServerInfo arrives.
-     */
-    private fun rebuildServerInfos() {
-        val byProfile = serverInfo.values.associateBy { it.profile }
-        UvpnState.serverInfos.postValue(active.map { p ->
-            byProfile[p.name] ?: UvpnState.ServerInfo(
-                ConfigMerge.remoteLabel(p.config) ?: p.name, p.name,
-                emptyList(), emptyList(), emptyList())
-        })
     }
 
     /**
@@ -409,7 +392,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         // Forget the gone server's reported info + DNS (no native dns_del).  Its
         // serverInfo is keyed by the native "host:port" label, which may carry a
         // port the profile omitted, so find it by profile name.  postActive()
-        // below republishes the sections from the shrunk active set.
+        // below republishes the shrunk active set.
         val goneKey = serverInfo.entries.firstOrNull { it.value.profile == name }?.key
         val goneDns = goneKey?.let { serverInfo[it]?.dns }.orEmpty()
         synchronized(dnsServers) { dnsServers.removeAll(goneDns.toSet()) }
@@ -534,11 +517,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     override fun onServerInfo(server: String, addr: String, routes: String, dns: String) {
         fun toks(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        // Keyed by server label; rebuildServerInfos() renders the active set in
-        // join order, replacing this server's pending entry with the real one.
+        // Keyed by the server label, as the peer reports are.
         serverInfo[server] = UvpnState.ServerInfo(
             server, profileForServer(server), toks(addr), toks(routes), toks(dns))
-        rebuildServerInfos()
     }
 
     /** The active profile whose remote is @server, or @server itself when none

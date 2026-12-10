@@ -329,7 +329,7 @@ class MainActivity : AppCompatActivity() {
                 .setTitle(name)
                 .setItems(actions) { d, which ->
                     when (which) {
-                        0 -> requestAdd(name)
+                        0 -> addToSession(name)
                         1 -> startConnectFlow(name, config)
                         else -> d.dismiss()
                     }
@@ -348,7 +348,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Add a profile's server to the running session (no consent needed). */
-    private fun requestAdd(name: String) {
+    fun addToSession(name: String) {
         startService(
             Intent(this, UvpnVpnService::class.java)
                 .setAction(UvpnVpnService.ACTION_ADD)
