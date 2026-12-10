@@ -29,6 +29,8 @@ object UvpnNative {
          *  show a section per connected server. */
         fun onServerInfo(server: String, addr: String, routes: String, dns: String)
         fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long)
+        /** Every peer's state, with each stats poll. */
+        fun onPeerStatus(peers: List<PeerStatus>)
         /**
          * Server requested off-band auth.  [extra] is the raw INFO_PRE
          * payload: "WEB_AUTH:<flags>:<url>" / "OPEN_URL:<url>" (open a
@@ -129,6 +131,11 @@ object UvpnNative {
     }
 
     @JvmStatic
+    fun onPeerStatus(lines: String) = guard("onPeerStatus") {
+        listener?.onPeerStatus(lines.lineSequence().mapNotNull { PeerStatus.parse(it) }.toList())
+    }
+
+    @JvmStatic
     fun onAuthPending(peer: String, extra: String, timeoutSecs: Int) = guard("onAuthPending") {
         listener?.onAuthPending(peer, extra, timeoutSecs)
     }
@@ -136,5 +143,38 @@ object UvpnNative {
     @JvmStatic
     fun onStopped() = guard("onStopped") {
         listener?.onStopped()
+    }
+}
+
+/** One peer as the engine reports it: a server we pull from or a mesh
+ *  peer.  Its counters restart from 0 when it reconnects. */
+data class PeerStatus(
+    val name: String,
+    val remote: String,
+    val proto: String,
+    val state: State,
+    val server: Boolean,
+    val redirect4: Boolean,
+    val redirect6: Boolean,
+    val uptimeSecs: Long,
+    val retrySecs: Long,
+    val rxBytes: Long,
+    val txBytes: Long,
+) {
+    enum class State { DOWN, CONNECTING, UP }
+
+    companion object {
+        /** One tab-separated line of the engine's report, or null. */
+        fun parse(line: String): PeerStatus? {
+            val f = line.split('\t')
+            if (f.size < 11) return null
+            return PeerStatus(
+                name = f[0], remote = f[1], proto = f[2],
+                state = State.entries.getOrNull(f[3].toIntOrNull() ?: -1) ?: return null,
+                server = f[4] == "1", redirect4 = f[5] == "1", redirect6 = f[6] == "1",
+                uptimeSecs = f[7].toLongOrNull() ?: 0, retrySecs = f[8].toLongOrNull() ?: 0,
+                rxBytes = f[9].toLongOrNull() ?: 0, txBytes = f[10].toLongOrNull() ?: 0,
+            )
+        }
     }
 }

@@ -29,8 +29,10 @@
  */
 
 #include <errno.h>
+#include <inttypes.h>
 #include <jni.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -52,8 +54,8 @@ static JavaVM *g_vm;
 static jclass g_cls; /* net.uvpn.android.UvpnNative (global ref) */
 static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
 	g_on_addr_del, g_on_route_del, g_on_dns_add, g_on_redirect_gw,
-	g_on_configured, g_on_server_info, g_on_stats, g_on_auth_pending,
-	g_on_stopped;
+	g_on_configured, g_on_server_info, g_on_stats, g_on_peer_status,
+	g_on_auth_pending, g_on_stopped;
 
 static pthread_t g_thread;
 static int g_running;
@@ -322,6 +324,49 @@ static void cb_stats(uint64_t rx_bytes, uint64_t tx_bytes, uint64_t rx_pkts,
 	jni_check(env, "onStats");
 }
 
+/* The peers, one line each, tab-separated: name, remote, proto, state
+ * (0 down, 1 connecting, 2 up), server, redirect4, redirect6, uptime,
+ * retry, rx_bytes, tx_bytes.  Names and addresses are config tokens or
+ * numeric addresses, so they carry no tabs or newlines.
+ */
+static void cb_peer_status(const struct platform_peer *peers, int count)
+{
+	JNIEnv *env = jni_env();
+	size_t cap = (size_t)count * 256 + 1, len = 0;
+	char *buf;
+
+	if (!env)
+		return;
+	buf = malloc(cap);
+	if (!buf)
+		return;
+	buf[0] = '\0';
+	for (int i = 0; i < count; i++) {
+		const struct platform_peer *p = &peers[i];
+		int n = snprintf(buf + len, cap - len,
+				 "%.80s\t%.80s\t%s\t%d\t%d\t%d\t%d\t%u\t%u\t%" PRIu64 "\t%" PRIu64 "\n",
+				 p->name, p->remote, p->proto, (int)p->state,
+				 p->server, p->redirect4, p->redirect6,
+				 p->uptime_secs, p->retry_secs, p->rx_bytes,
+				 p->tx_bytes);
+
+		if (n < 0 || (size_t)n >= cap - len) {
+			buf[len] = '\0'; /* drop the cut line */
+			break;
+		}
+		len += n;
+	}
+
+	jstring jlines = new_jstring(env, buf);
+
+	free(buf);
+	if (jlines) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_peer_status, jlines);
+		jni_check(env, "onPeerStatus");
+		(*env)->DeleteLocalRef(env, jlines);
+	}
+}
+
 /* Off-band auth: hand the raw INFO_PRE payload up so the app opens the URL
  * (WEB_AUTH/OPEN_URL) or prompts for a code (CR_TEXT -> UvpnNative.crResponse).
  */
@@ -381,6 +426,7 @@ static const struct platform_ops jni_ops = {
 	.configured = cb_configured,
 	.server_info = cb_server_info,
 	.stats = cb_stats,
+	.peer_status = cb_peer_status,
 	.socket_created = cb_socket_created,
 	.auth_pending = cb_auth_pending,
 };
@@ -530,6 +576,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 		env, g_cls, "onServerInfo",
 		"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
 	g_on_stats = (*env)->GetStaticMethodID(env, g_cls, "onStats", "(JJJJ)V");
+	g_on_peer_status = (*env)->GetStaticMethodID(
+		env, g_cls, "onPeerStatus", "(Ljava/lang/String;)V");
 	g_on_auth_pending = (*env)->GetStaticMethodID(
 		env, g_cls, "onAuthPending",
 		"(Ljava/lang/String;Ljava/lang/String;I)V");
@@ -538,7 +586,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||
 	    !g_on_addr_del || !g_on_route_del || !g_on_dns_add ||
 	    !g_on_redirect_gw || !g_on_configured || !g_on_server_info ||
-	    !g_on_stats || !g_on_auth_pending || !g_on_stopped)
+	    !g_on_stats || !g_on_peer_status || !g_on_auth_pending ||
+	    !g_on_stopped)
 		return JNI_ERR;
 
 	return JNI_VERSION_1_6;

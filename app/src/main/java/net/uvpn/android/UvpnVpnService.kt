@@ -91,6 +91,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     // What each connected server pushed, keyed by its label, in join order.
     private val serverInfo = LinkedHashMap<String, UvpnState.ServerInfo>()
 
+    // per peer: the counters and time of its previous report, for its rates
+    private data class PeerSample(val rx: Long, val tx: Long, val atMs: Long)
+    private val peerPrev = HashMap<String, PeerSample>()
+
     // stats: convert the engine's cumulative counters into rates
     private var lastRxBytes = 0L
     private var lastTxBytes = 0L
@@ -236,6 +240,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         connectedSinceMs = 0L
         trafficSeen = false
         lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
+        peerPrev.clear()
         UvpnState.resetTraffic()
         UvpnNative.listener = this
         setState(State.CONNECTING, "handshaking")
@@ -542,11 +547,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
      *  match on host first and only require the port when both carry one. */
     private fun profileForServer(server: String): String {
         val (sh, sp) = splitHostPort(server)
-        return active.firstOrNull {
-            val (lh, lp) = splitHostPort(ConfigMerge.remoteLabel(it.config) ?: "")
-            lh.isNotEmpty() && lh.equals(sh, ignoreCase = true) &&
-                (lp == null || sp == null || lp == sp)
-        }?.name ?: server
+        val labels = active.map { it to splitHostPort(ConfigMerge.remoteLabel(it.config) ?: "") }
+            .filter { (_, l) -> l.first.isNotEmpty() && l.first.equals(sh, ignoreCase = true) }
+        // an exact host:port first, so "host" and "host 443" stay apart
+        return (labels.firstOrNull { (_, l) -> l.second == sp }
+            ?: labels.firstOrNull { (_, l) -> l.second == null || sp == null })
+            ?.first?.name ?: server
     }
 
     /** Split "host", "host:port" or "[v6]:port" into (host, port?). */
@@ -723,6 +729,30 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             trafficSeen = true
             log("uvpn: traffic flowing rx=$rxBytes tx=$txBytes")
         }
+    }
+
+    override fun onPeerStatus(peers: List<PeerStatus>) {
+        val nowMs = SystemClock.elapsedRealtime()
+        val out = peers.map { p ->
+            // the name may change once up (raw-key peers); the remote does not
+            val key = p.remote.ifEmpty { p.name }
+            var rxRate = 0L
+            var txRate = 0L
+            val prev = peerPrev[key]
+            // counters restart on a reconnect: no rate across that
+            if (p.state == PeerStatus.State.UP && prev != null && nowMs > prev.atMs &&
+                p.rxBytes >= prev.rx && p.txBytes >= prev.tx) {
+                rxRate = (p.rxBytes - prev.rx) * 1000 / (nowMs - prev.atMs)
+                txRate = (p.txBytes - prev.tx) * 1000 / (nowMs - prev.atMs)
+            }
+            if (p.state == PeerStatus.State.UP) peerPrev[key] = PeerSample(p.rxBytes, p.txBytes, nowMs)
+            else peerPrev.remove(key)
+            // what it pushed, while up: a reconnect may push something else
+            val info = if (p.state == PeerStatus.State.UP)
+                serverInfo[p.name] ?: serverInfo[p.remote] else null
+            UvpnState.Peer(key, p, profileForServer(key), rxRate, txRate, info)
+        }
+        UvpnState.peers.postValue(out)
     }
 
     // ------------------------------------------------------------------

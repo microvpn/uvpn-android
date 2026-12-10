@@ -52,12 +52,25 @@ object UvpnState {
     /** One traffic sample: when it was taken and the rates then. */
     data class RateSample(val atMs: Long, val rxRate: Long, val txRate: Long)
 
+    /** One peer of the session as the UI shows it: the engine's report,
+     *  the profile it belongs to, its rates, and what it pushed if any. */
+    data class Peer(
+        val key: String, // stable while the session lasts
+        val status: PeerStatus,
+        val profile: String,
+        val rxRate: Long,
+        val txRate: Long,
+        val info: ServerInfo?,
+    )
+
     val state = MutableLiveData(UvpnVpnService.State.DISCONNECTED)
     val stateDetail = MutableLiveData("")
     val stats = MutableLiveData<Stats?>(null)
     val info = MutableLiveData<ConnInfo?>(null)
     // One entry per connected server, in join order (empty when disconnected).
     val serverInfos = MutableLiveData<List<ServerInfo>>(emptyList())
+    // Every peer, refreshed with each stats poll (empty when disconnected).
+    val peers = MutableLiveData<List<Peer>>(emptyList())
     val selectedProfile = MutableLiveData<String?>(null)
 
     // Off-band auth request (payload + timeout), or null when none is
@@ -123,6 +136,7 @@ object UvpnState {
     fun resetTraffic() {
         synchronized(history) { history.clear() }
         stats.postValue(null)
+        peers.postValue(emptyList())
     }
 
     fun setState(s: UvpnVpnService.State, detail: String) {
@@ -130,8 +144,8 @@ object UvpnState {
         stateDetail.postValue(detail)
         if (s == UvpnVpnService.State.DISCONNECTED) {
             resetTraffic()
-            info.postValue(null)
             serverInfos.postValue(emptyList())
+            info.postValue(null)
             authPending.postValue(null)
             activeProfiles.postValue(emptyList())
         }
