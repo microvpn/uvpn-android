@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<resources>
+    <declare-styleable name="DiamondLogoView">
+        <!-- orb: the status orb with its glow; row_*: the small profile mark -->
+        <attr name="logoStyle" format="enum">
+            <enum name="orb" value="0" />
+            <enum name="row_selected" value="1" />
+            <enum name="row_unselected" value="2" />
+        </attr>
+    </declare-styleable>
+</resources>
