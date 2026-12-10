@@ -1,10 +1,41 @@
 // SPDX-License-Identifier: MPL-2.0
+import java.util.Properties
+
 plugins {
     // AGP 9 compiles Kotlin itself (built-in Kotlin): there is no separate
     // org.jetbrains.kotlin.android plugin, and the Kotlin JVM target
     // follows compileOptions.targetCompatibility below.
     id("com.android.application")
 }
+
+// The Play upload key stays out of the repo: a properties file (storeFile,
+// storePassword, keyAlias, keyPassword), ~/.config/uvpn/upload.properties
+// unless -Puvpn.uploadProperties=<file> (relative to the repo root) names
+// another; an empty value builds an unsigned release on purpose.  Without
+// the default file release builds are left unsigned.
+val uploadPropsArg = findProperty("uvpn.uploadProperties") as String?
+val uploadPropsFile: File? = when {
+    uploadPropsArg == null ->
+        File(System.getProperty("user.home"), ".config/uvpn/upload.properties")
+            .takeIf { it.isFile }
+    uploadPropsArg.isEmpty() -> null
+    else -> rootProject.file(uploadPropsArg).also {
+        if (!it.isFile) throw GradleException("uvpn.uploadProperties: no such file: $it")
+    }
+}
+val uploadProps = Properties().apply { uploadPropsFile?.inputStream()?.use { load(it) } }
+val uploadKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val uploadMissing = uploadKeys.filter { uploadProps.getProperty(it).isNullOrBlank() }
+fun uploadProp(key: String): String = uploadProps.getProperty(key).trim()
+
+// An incomplete key file must only stop release builds, not debug ones.
+if (uploadPropsFile != null && uploadMissing.isNotEmpty()) {
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { it.project == project && it.name.contains("Release") })
+            throw GradleException("$uploadPropsFile: missing ${uploadMissing.joinToString()}")
+    }
+}
+val canSign = uploadPropsFile != null && uploadMissing.isEmpty()
 
 android {
     namespace = "net.uvpn.android"
@@ -37,9 +68,23 @@ android {
         viewBinding = true
     }
 
+    signingConfigs {
+        if (canSign) {
+            create("upload") {
+                storeFile = uploadPropsFile!!.parentFile.resolve(uploadProp("storeFile"))
+                storePassword = uploadProp("storePassword")
+                keyAlias = uploadProp("keyAlias")
+                keyPassword = uploadProp("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            // native symbols for Play's crash and ANR reports
+            ndk.debugSymbolLevel = "SYMBOL_TABLE"
+            if (canSign) signingConfig = signingConfigs.getByName("upload")
         }
     }
 }
