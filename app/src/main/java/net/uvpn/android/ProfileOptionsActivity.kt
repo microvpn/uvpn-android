@@ -52,7 +52,8 @@ class ProfileOptionsActivity : AppCompatActivity() {
         // live one.
         val live = UvpnState.state.value != UvpnVpnService.State.DISCONNECTED &&
             UvpnState.selectedProfile.value == name
-        val msg = if (live) getString(R.string.options_reconnect_note) else "saved"
+        val msg = if (live) getString(R.string.options_reconnect_note)
+            else getString(R.string.saved)
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         finish()
     }

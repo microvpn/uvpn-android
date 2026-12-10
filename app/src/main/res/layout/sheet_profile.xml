@@ -58,20 +58,20 @@
     <View style="@style/Uvpn.Separator" />
 
     <TextView android:id="@+id/act_connect" style="@style/Uvpn.SheetAction"
-        android:drawableStart="@drawable/ic_power" android:text="Connect" />
+        android:drawableStart="@drawable/ic_power" android:text="@string/connect" />
     <TextView android:id="@+id/act_edit" style="@style/Uvpn.SheetAction"
-        android:drawableStart="@drawable/ic_edit" android:text="Edit" />
+        android:drawableStart="@drawable/ic_edit" android:text="@string/action_edit" />
     <TextView android:id="@+id/act_options" style="@style/Uvpn.SheetAction"
-        android:drawableStart="@drawable/ic_tune" android:text="Options" />
+        android:drawableStart="@drawable/ic_tune" android:text="@string/action_options" />
     <TextView android:id="@+id/act_home" style="@style/Uvpn.SheetAction"
-        android:drawableStart="@drawable/ic_home" android:text="Add to home screen" />
+        android:drawableStart="@drawable/ic_home" android:text="@string/action_add_to_home" />
     <TextView android:id="@+id/act_rename" style="@style/Uvpn.SheetAction"
-        android:drawableStart="@drawable/ic_rename" android:text="Rename" />
+        android:drawableStart="@drawable/ic_rename" android:text="@string/action_rename" />
 
     <View style="@style/Uvpn.Separator" />
 
     <TextView android:id="@+id/act_delete" style="@style/Uvpn.SheetAction"
-        android:drawableStart="@drawable/ic_clear" android:text="Delete"
+        android:drawableStart="@drawable/ic_clear" android:text="@string/action_delete"
         android:textColor="@color/danger"
         android:drawableTint="@color/danger" />
 </LinearLayout>

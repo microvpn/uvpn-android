@@ -27,6 +27,7 @@
             android:id="@+id/orb"
             android:layout_width="140dp"
             android:layout_height="140dp"
+            android:importantForAccessibility="no"
             app:logoStyle="orb" />
 
         <TextView
@@ -87,7 +88,7 @@
             android:background="?attr/selectableItemBackground"
             android:clickable="true"
             android:focusable="true"
-            android:text="Show log"
+            android:text="@string/show_log"
             android:textAppearance="@style/TextAppearance.Uvpn.Body"
             android:textColor="@color/label" />
     </LinearLayout>

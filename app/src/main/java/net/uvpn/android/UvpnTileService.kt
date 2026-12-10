@@ -63,8 +63,8 @@ class UvpnTileService : TileService() {
             tile.subtitle = when (state) {
                 UvpnVpnService.State.CONNECTED -> profile
                 UvpnVpnService.State.CONNECTING,
-                UvpnVpnService.State.RECONNECTING -> "Connecting…"
-                UvpnVpnService.State.DISCONNECTED -> profile ?: "No profile"
+                UvpnVpnService.State.RECONNECTING -> getString(R.string.connecting_ellipsis)
+                UvpnVpnService.State.DISCONNECTED -> profile ?: getString(R.string.tile_no_profile)
             }
         }
         tile.updateTile()

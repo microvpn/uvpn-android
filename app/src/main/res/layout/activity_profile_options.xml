@@ -15,7 +15,7 @@
         app:titleTextColor="@color/text"
         app:navigationIcon="@drawable/ic_close"
         app:navigationIconTint="@color/text"
-        app:navigationContentDescription="Close"
+        app:navigationContentDescription="@string/close"
         app:title="@string/options_title" />
 
     <com.google.android.material.checkbox.MaterialCheckBox

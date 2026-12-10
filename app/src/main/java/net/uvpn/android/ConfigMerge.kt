@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 package net.uvpn.android
 
+import androidx.annotation.StringRes
 import java.io.File
 
 /**
@@ -23,8 +24,8 @@ object ConfigMerge {
     /** Merged config text plus the per-connection files written (for cleanup). */
     data class Result(val config: String, val credFiles: List<File>)
 
-    /** A profile that cannot be merged; [message] is shown to the user. */
-    class RejectException(message: String) : Exception(message)
+    /** A profile that cannot be merged; [reason] is shown to the user. */
+    class RejectException(@StringRes val reason: Int) : Exception()
 
     /** Body of an inline `<tag>...</tag>` block (without the tag lines), or null. */
     private fun inlineBlock(config: String, tag: String): String? {
@@ -99,13 +100,13 @@ object ConfigMerge {
      */
     fun checkMergeable(config: String) {
         if (hasDirective(config, "privkey") || config.contains("<peer>"))
-            throw RejectException("raw-key profiles cannot be added to a session")
+            throw RejectException(R.string.merge_raw_key)
         if (config.contains("<connection>"))
-            throw RejectException("multi-server profiles cannot be added")
+            throw RejectException(R.string.merge_multi_server)
         if (remotes(config).size != 1)
-            throw RejectException("profile must have exactly one server")
+            throw RejectException(R.string.merge_one_server)
         if (hasDirective(config, "auth-user-pass") && !config.contains("<auth-user-pass>"))
-            throw RejectException("username/password profiles must be connected separately")
+            throw RejectException(R.string.merge_user_pass)
 
         val hasCert = inlineBlock(config, "cert") != null || hasDirective(config, "cert")
         val hasKey = inlineBlock(config, "key") != null || hasDirective(config, "key")
@@ -113,11 +114,11 @@ object ConfigMerge {
         val hasFp = hasDirective(config, "peer-fingerprint")
         val hasTc = inlineBlock(config, "tls-crypt") != null || hasDirective(config, "tls-crypt")
         if (!hasCert || !hasKey)
-            throw RejectException("profile is missing its certificate/key")
+            throw RejectException(R.string.merge_no_cert_key)
         if (!hasCa && !hasFp)
-            throw RejectException("profile is missing its CA / peer-fingerprint")
+            throw RejectException(R.string.merge_no_ca)
         if (!hasTc)
-            throw RejectException("profile is missing its tls-crypt key")
+            throw RejectException(R.string.merge_no_tls_crypt)
     }
 
     /** Wrap one profile into a `<connection>` block, writing its cred files. */

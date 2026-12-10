@@ -15,8 +15,8 @@
         app:titleTextColor="@color/text"
         app:navigationIcon="@drawable/ic_close"
         app:navigationIconTint="@color/text"
-        app:navigationContentDescription="Close"
-        app:title="Edit profile" />
+        app:navigationContentDescription="@string/close"
+        app:title="@string/edit_profile" />
 
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
@@ -24,7 +24,7 @@
         android:layout_marginStart="12dp"
         android:layout_marginEnd="12dp"
         android:layout_marginTop="8dp"
-        android:hint="Profile name">
+        android:hint="@string/profile_name">
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/editor_name"
@@ -49,7 +49,7 @@
         android:padding="12dp"
         android:inputType="textMultiLine|textNoSuggestions"
         android:scrollbars="vertical"
-        android:hint="OpenVPN-compatible config — a stock .ovpn works as-is"
+        android:hint="@string/editor_body_hint"
         android:importantForAutofill="no" />
 
     <com.google.android.material.button.MaterialButton
@@ -59,5 +59,5 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
         android:layout_margin="16dp"
-        android:text="Save" />
+        android:text="@string/save" />
 </LinearLayout>

@@ -32,9 +32,9 @@ class LogActivity : AppCompatActivity() {
         if (text.isBlank()) return
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "uvpn log")
+            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.log_share_subject))
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(Intent.createChooser(intent, "Share log"))
+        startActivity(Intent.createChooser(intent, getString(R.string.share_log)))
     }
 }

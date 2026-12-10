@@ -100,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         binding.showLog.setOnClickListener {
             startActivity(Intent(this, LogActivity::class.java))
         }
+        binding.showLog.announceAsButton()
         UvpnState.state.observe(this) {
             if (it != UvpnVpnService.State.CONNECTING) signInPending = false
             render()
@@ -207,14 +208,15 @@ class MainActivity : AppCompatActivity() {
             Phase.CONNECTING, Phase.DISCONNECTING -> DiamondLogoView.Mode.CONNECTING
             else -> DiamondLogoView.Mode.IDLE
         }
-        binding.title.text = if (phase == Phase.NO_PROFILES) "No profiles" else profile()
+        binding.title.text = if (phase == Phase.NO_PROFILES) getString(R.string.no_profiles) else profile()
 
         when (phase) {
-            Phase.NO_PROFILES -> setPrimary("Add a profile…", accent = true)
-            Phase.IDLE -> setPrimary("Connect", accent = true)
-            Phase.CONNECTING -> setPrimary("Cancel", accent = false)
-            Phase.CONNECTED -> setPrimary("Disconnect", accent = false)
-            Phase.DISCONNECTING -> setPrimary("Disconnecting…", accent = false, enabled = false)
+            Phase.NO_PROFILES -> setPrimary(getString(R.string.add_profile), accent = true)
+            Phase.IDLE -> setPrimary(getString(R.string.connect), accent = true)
+            Phase.CONNECTING -> setPrimary(getString(R.string.cancel), accent = false)
+            Phase.CONNECTED -> setPrimary(getString(R.string.disconnect), accent = false)
+            Phase.DISCONNECTING -> setPrimary(getString(R.string.disconnecting_ellipsis), accent = false,
+                enabled = false)
         }
 
         val idle = phase == Phase.IDLE || phase == Phase.NO_PROFILES
@@ -241,22 +243,25 @@ class MainActivity : AppCompatActivity() {
         sub.contentDescription = null
         val state = UvpnState.state.value
         when (phase()) {
-            Phase.NO_PROFILES -> sub.text = "Add a profile to connect"
+            Phase.NO_PROFILES -> sub.text = getString(R.string.status_add_profile)
             Phase.IDLE -> sub.text = UvpnState.stateDetail.value
-                ?.takeIf { it.isNotEmpty() }?.let { "Not connected  ·  $it" } ?: "Not connected"
-            Phase.DISCONNECTING -> busy("Disconnecting")
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { getString(R.string.status_not_connected_detail, it) }
+                ?: getString(R.string.status_not_connected)
+            Phase.DISCONNECTING -> busy(getString(R.string.status_disconnecting))
             Phase.CONNECTING -> when {
                 signInPending -> {
-                    sub.text = "Sign-in needed"
+                    sub.text = getString(R.string.status_sign_in_needed)
                     sub.setTextColor(getColor(R.color.warn))
                 }
-                state == UvpnVpnService.State.RECONNECTING -> busy("Reconnecting")
-                else -> busy("Connecting")
+                state == UvpnVpnService.State.RECONNECTING -> busy(getString(R.string.status_reconnecting))
+                else -> busy(getString(R.string.status_connecting))
             }
             Phase.CONNECTED -> {
                 val since = UvpnState.info.value?.connectedSinceMs
-                sub.text = if (since == null) "Connected"
-                    else "Connected  ·  " + formatDuration((System.currentTimeMillis() - since) / 1000)
+                sub.text = if (since == null) getString(R.string.status_connected)
+                    else getString(R.string.status_connected_since,
+                        formatDuration((System.currentTimeMillis() - since) / 1000))
                 ticker.postDelayed({ tick() }, 1000)
             }
         }
@@ -309,7 +314,7 @@ class MainActivity : AppCompatActivity() {
 
     fun requestConnect(name: String) {
         val config = store.get(name) ?: run {
-            toast("profile not found"); return
+            toast(getString(R.string.profile_not_found)); return
         }
         // Already connected to other server(s)? Offer to add this profile to
         // the live session instead of replacing it.
@@ -317,14 +322,15 @@ class MainActivity : AppCompatActivity() {
             UvpnState.state.value != null
         val inSession = UvpnState.activeProfiles.value?.contains(name) == true
         if (connected && inSession) {
-            toast("\"$name\" is already in the session")
+            toast(getString(R.string.already_in_session, name))
             return
         }
         if (connected && !inSession) {
             // A VPN session is already running.  Offer, in this order, to add
             // the server to it, disconnect and switch, or cancel.  A list (not
             // typed buttons) keeps the actions in exactly this order.
-            val actions = arrayOf("Add to session", "Switch", "Cancel")
+            val actions = arrayOf(getString(R.string.add_to_session),
+                getString(R.string.switch_profile), getString(R.string.cancel))
             AlertDialog.Builder(this)
                 .setTitle(name)
                 .setItems(actions) { d, which ->
@@ -361,15 +367,15 @@ class MainActivity : AppCompatActivity() {
     fun requestRemove(name: String) {
         AlertDialog.Builder(this)
             .setTitle(name)
-            .setMessage("Remove \"$name\" from the session? The other servers stay connected.")
-            .setPositiveButton("Remove") { _, _ ->
+            .setMessage(getString(R.string.remove_from_session_confirm, name))
+            .setPositiveButton(R.string.remove) { _, _ ->
                 startService(
                     Intent(this, UvpnVpnService::class.java)
                         .setAction(UvpnVpnService.ACTION_REMOVE)
                         .putExtra(UvpnVpnService.EXTRA_PROFILE, name)
                 )
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -394,26 +400,26 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 0)
         }
-        val userEdit = EditText(this).apply { hint = "username" }
+        val userEdit = EditText(this).apply { hint = getString(R.string.username_hint) }
         val passEdit = EditText(this).apply {
-            hint = "password"
+            hint = getString(R.string.password_hint)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         box.addView(userEdit); box.addView(passEdit)
         AlertDialog.Builder(this)
-            .setTitle("Credentials for $name")
+            .setTitle(getString(R.string.credentials_title, name))
             .setView(box)
-            .setPositiveButton("Connect") { _, _ ->
+            .setPositiveButton(R.string.connect) { _, _ ->
                 val user = userEdit.text.toString()
                 val pass = passEdit.text.toString()
                 if (!ConfigMerge.credentialSafe(user) || !ConfigMerge.credentialSafe(pass)) {
-                    toast("Username and password must not contain line breaks")
+                    toast(getString(R.string.credentials_no_line_breaks))
                     return@setPositiveButton
                 }
                 launchConsent(Pending(name, user, pass))
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -433,11 +439,11 @@ class MainActivity : AppCompatActivity() {
             // WEB_AUTH:<flags>:<url> - the URL is everything after "flags:"
             extra.startsWith("WEB_AUTH:") -> {
                 openUrl(extra.removePrefix("WEB_AUTH:").substringAfter(':', ""))
-                toast("Complete sign-in in your browser within ${secs}s")
+                toast(getString(R.string.sign_in_in_browser, secs))
             }
             extra.startsWith("OPEN_URL:") -> {
                 openUrl(extra.removePrefix("OPEN_URL:"))
-                toast("Complete sign-in in your browser within ${secs}s")
+                toast(getString(R.string.sign_in_in_browser, secs))
             }
             // CR_TEXT:<flags>:<challenge>
             extra.startsWith("CR_TEXT:") -> {
@@ -458,7 +464,7 @@ class MainActivity : AppCompatActivity() {
         val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
         if (scheme != "http" && scheme != "https") {
             Log.w("UvpnMain", "refusing to open auth URL with scheme '$scheme'")
-            toast("Refusing to open a non-web sign-in link")
+            toast(getString(R.string.sign_in_link_refused))
             return
         }
         try {
@@ -468,7 +474,7 @@ class MainActivity : AppCompatActivity() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: Exception) {
-            toast("cannot open the sign-in link")
+            toast(getString(R.string.sign_in_link_failed))
         }
     }
 
@@ -483,17 +489,18 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 24, 48, 0)
             addView(edit)
         }
-        val prompt = challenge.ifBlank { "Enter your code" }
+        val prompt = challenge.ifBlank { getString(R.string.auth_enter_code) }
         AlertDialog.Builder(this)
-            .setTitle("Authentication")
-            .setMessage(if (timeoutSecs > 0) "$prompt\n(expires in ${timeoutSecs}s)" else prompt)
+            .setTitle(R.string.auth_title)
+            .setMessage(if (timeoutSecs > 0)
+                getString(R.string.auth_prompt_expires, prompt, timeoutSecs) else prompt)
             .setView(box)
-            .setPositiveButton("Submit") { _, _ ->
+            .setPositiveButton(R.string.auth_submit) { _, _ ->
                 UvpnNative.crResponse(edit.text.toString())
                 signInPending = false
                 render()
             }
-            .setNegativeButton("Cancel") { _, _ -> requestDisconnect() }
+            .setNegativeButton(R.string.cancel) { _, _ -> requestDisconnect() }
             .show()
     }
 

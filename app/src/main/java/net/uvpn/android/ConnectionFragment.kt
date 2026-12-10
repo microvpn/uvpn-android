@@ -84,12 +84,12 @@ class ConnectionFragment : Fragment() {
         b.rxTotal.text = formatBytes(st?.rxBytes ?: 0)
         b.txTotal.text = formatBytes(st?.txBytes ?: 0)
         b.rxTile.contentDescription =
-            "Download ${b.rxRate.text}, ${b.rxTotal.text} this session"
+            getString(R.string.download_description, b.rxRate.text, b.rxTotal.text)
         b.txTile.contentDescription =
-            "Upload ${b.txRate.text}, ${b.txTotal.text} this session"
+            getString(R.string.upload_description, b.txRate.text, b.txTotal.text)
 
         b.graph.setSamples(history, now)
-        b.graphPeak.text = "peak ${formatRate(b.graph.peak)}"
+        b.graphPeak.text = getString(R.string.graph_peak, formatRate(b.graph.peak))
     }
 
     // --- peers ---
@@ -111,9 +111,10 @@ class ConnectionFragment : Fragment() {
         val peers = UvpnState.peers.value.orEmpty().sortedBy { rank(it) }
         val up = peers.count { it.status.state == PeerStatus.State.UP }
         // nothing reported yet right after connecting
-        b.peersLabel.text = if (peers.isEmpty()) "PEERS" else "PEERS   $up / ${peers.size} UP"
-        b.peersLabel.contentDescription =
-            if (peers.isEmpty()) "Peers" else "Peers, $up of ${peers.size} up"
+        b.peersLabel.text = if (peers.isEmpty()) getString(R.string.peers_label)
+            else getString(R.string.peers_label_count, up, peers.size)
+        b.peersLabel.contentDescription = if (peers.isEmpty()) getString(R.string.peers_description)
+            else getString(R.string.peers_description_count, up, peers.size)
 
         // with many peers only one opens at a time; with few all start open
         val keys = peers.map { it.key }
@@ -161,9 +162,9 @@ class ConnectionFragment : Fragment() {
 
         val fullTunnel = s.redirect4 || s.redirect6
         val (tag, tagColor, tagAlpha) = when {
-            !s.server -> Triple("MESH", R.color.text_dim, 1f)
-            fullTunnel -> Triple("FULL TUNNEL", R.color.accent, 1f)
-            else -> Triple("SPLIT TUNNEL", R.color.text_dim, 0.6f)
+            !s.server -> Triple(getString(R.string.peer_tag_mesh), R.color.text_dim, 1f)
+            fullTunnel -> Triple(getString(R.string.peer_tag_full_tunnel), R.color.accent, 1f)
+            else -> Triple(getString(R.string.peer_tag_split_tunnel), R.color.text_dim, 0.6f)
         }
         row.peerTag.text = tag
         row.peerTag.setTextColor(ctx.getColor(tagColor))
@@ -173,9 +174,10 @@ class ConnectionFragment : Fragment() {
 
         val (dot, stateText) = when (s.state) {
             PeerStatus.State.UP -> R.color.accent to null
-            PeerStatus.State.CONNECTING -> R.color.warn to "connecting…"
-            PeerStatus.State.DOWN -> R.color.idle to
-                (if (s.retrySecs > 0) "retry in ${s.retrySecs} s" else "waiting")
+            PeerStatus.State.CONNECTING -> R.color.warn to getString(R.string.peer_state_connecting)
+            PeerStatus.State.DOWN -> R.color.idle to (if (s.retrySecs > 0)
+                getString(R.string.peer_state_retry, s.retrySecs)
+                else getString(R.string.peer_state_waiting))
         }
         row.peerDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -196,9 +198,11 @@ class ConnectionFragment : Fragment() {
             (activity as? MainActivity)?.requestRemove(p.profile)
         }
 
-        val what = stateText ?: "up, download ${formatRate(p.rxRate)}, upload ${formatRate(p.txRate)}"
+        val what = stateText
+            ?: getString(R.string.peer_up_description, formatRate(p.rxRate), formatRate(p.txRate))
         row.peerRow.contentDescription = "$name, ${tag.lowercase()}, $what"
-        row.peerRow.stateDescriptionCompat(if (open) "expanded" else "collapsed")
+        row.peerRow.stateDescriptionCompat(
+            getString(if (open) R.string.expanded else R.string.collapsed))
     }
 
     /** remote / proto and uptime; VPN addresses; routes; DNS. */
@@ -206,13 +210,16 @@ class ConnectionFragment : Fragment() {
         val s = p.status
         val lines = mutableListOf<String>()
         var first = "${s.remote.ifEmpty { s.name }} / ${s.proto}"
-        if (s.state == PeerStatus.State.UP) first += "   up ${formatDuration(s.uptimeSecs)}"
+        if (s.state == PeerStatus.State.UP)
+            first += "   " + getString(R.string.peer_detail_uptime, formatDuration(s.uptimeSecs))
         lines.add(first)
         val info = p.info ?: return lines.joinToString("\n")
         if (info.addresses.isNotEmpty()) lines.add(info.addresses.joinToString("   "))
         val routes = info.routes.filter { it != "0.0.0.0/0" && it != "::/0" }
-        if (routes.isNotEmpty()) lines.add("routes ${routes.joinToString(", ")}")
-        if (info.dns.isNotEmpty()) lines.add("DNS ${info.dns.joinToString(", ")} for all names")
+        if (routes.isNotEmpty())
+            lines.add(getString(R.string.peer_detail_routes, routes.joinToString(", ")))
+        if (info.dns.isNotEmpty())
+            lines.add(getString(R.string.peer_detail_dns, info.dns.joinToString(", ")))
         return lines.joinToString("\n")
     }
 
@@ -221,16 +228,16 @@ class ConnectionFragment : Fragment() {
         val inSession = UvpnState.activeProfiles.value.orEmpty().toSet()
         val others = ProfileStore(requireContext()).names().filter { it !in inSession }
         if (others.isEmpty()) {
-            Toast.makeText(requireContext(), "Every profile is already in the session",
+            Toast.makeText(requireContext(), R.string.every_profile_in_session,
                 Toast.LENGTH_SHORT).show()
             return
         }
         AlertDialog.Builder(requireContext())
-            .setTitle("Add a server to this session")
+            .setTitle(R.string.add_server_title)
             .setItems(others.toTypedArray()) { _, which ->
                 (activity as? MainActivity)?.addToSession(others[which])
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 

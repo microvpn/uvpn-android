@@ -13,7 +13,7 @@
         android:layout_marginStart="4dp"
         android:layout_marginBottom="8dp"
         android:accessibilityHeading="true"
-        android:text="PROFILES"
+        android:text="@string/profiles_label"
         android:textAppearance="@style/TextAppearance.Uvpn.Label" />
 
     <LinearLayout
@@ -53,7 +53,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="14dp"
-                android:text="Add a profile…"
+                android:text="@string/add_profile"
                 android:textAppearance="@style/TextAppearance.Uvpn.Body"
                 android:textColor="@color/accent" />
         </LinearLayout>

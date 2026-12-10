@@ -153,7 +153,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     if (!engineRunning) {
                         // started via startForegroundService: go foreground
                         // before stopping, or the system faults the app
-                        startForeground(1, buildNotification("Disconnected"))
+                        startForeground(1, buildNotification(getString(R.string.notif_disconnected)))
                         finishService()
                     }
                     return START_NOT_STICKY
@@ -165,7 +165,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 active.clear()
                 active.add(ConfigMerge.ActiveProfile(profileName ?: "profile", config))
                 sessionCreds = pendingCredentials
-                startForeground(1, buildNotification("Connecting…"))
+                startForeground(1, buildNotification(getString(R.string.connecting_ellipsis)))
                 connect(config)
                 return START_STICKY
             }
@@ -191,7 +191,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 active.clear()
                 active.add(ConfigMerge.ActiveProfile(profileName ?: "profile", config))
                 sessionCreds = null
-                startForeground(1, buildNotification("Connecting… (always-on)"))
+                startForeground(1, buildNotification(getString(R.string.notif_connecting_always_on)))
                 connect(config)
                 return START_STICKY
             }
@@ -290,31 +290,32 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
      */
     private fun addProfile(name: String) {
         val cfg = ProfileStore(this).get(name) ?: run {
-            UvpnState.transientMessage.postValue("profile not found"); return
+            UvpnState.transientMessage.postValue(getString(R.string.profile_not_found)); return
         }
         if (!engineRunning) { // nothing running: a plain connect
             active.clear()
             active.add(ConfigMerge.ActiveProfile(name, cfg))
             sessionCreds = null
             profileName = name
-            startForeground(1, buildNotification("Connecting…"))
+            startForeground(1, buildNotification(getString(R.string.connecting_ellipsis)))
             connect(cfg)
             return
         }
         val label = ConfigMerge.remoteLabel(cfg)
         if (active.any { ConfigMerge.remoteLabel(it.config) == label }) {
-            UvpnState.transientMessage.postValue("$label is already connected")
+            UvpnState.transientMessage.postValue(getString(R.string.server_already_connected, label))
             return
         }
         if (active.size >= MAX_SERVERS) {
-            UvpnState.transientMessage.postValue("too many servers in one session")
+            UvpnState.transientMessage.postValue(getString(R.string.too_many_servers))
             return
         }
         try {
             active.forEach { ConfigMerge.checkMergeable(it.config) }
             ConfigMerge.checkMergeable(cfg)
         } catch (e: ConfigMerge.RejectException) {
-            UvpnState.transientMessage.postValue("Can't add \"$name\": ${e.message}")
+            UvpnState.transientMessage.postValue(
+                getString(R.string.cannot_add_profile, name, getString(e.reason)))
             return
         }
 
@@ -380,7 +381,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         if (!engineRunning) return
         val idx = active.indexOfFirst { it.name == name }
         if (idx < 0) {
-            UvpnState.transientMessage.postValue("\"$name\" is not in the session")
+            UvpnState.transientMessage.postValue(getString(R.string.not_in_session, name))
             return
         }
         if (active.size <= 1) { // the last server: tear the whole thing down
@@ -789,9 +790,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         if (s == State.DISCONNECTED) return
         val text = when (s) {
             State.CONNECTED ->
-                if (detail.isNotEmpty()) "Connected · $detail" else "Connected"
-            State.RECONNECTING -> "Reconnecting ($detail)"
-            else -> "Connecting…"
+                if (detail.isNotEmpty()) getString(R.string.notif_connected_detail, detail)
+                else getString(R.string.status_connected)
+            State.RECONNECTING -> getString(R.string.notif_reconnecting, detail)
+            else -> getString(R.string.connecting_ellipsis)
         }
         // Update the foreground-service notification by re-calling
         // startForeground (the documented way) rather than
@@ -812,7 +814,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private fun buildNotification(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "uvpn", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, getString(R.string.app_name),
+                NotificationManager.IMPORTANCE_LOW)
         )
         // tap the notification -> bring MainActivity (the existing task,
         // singleTask) to the foreground
@@ -828,12 +831,13 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL)
-            .setContentTitle(profileName ?: "uvpn")
+            .setContentTitle(profileName ?: getString(R.string.app_name))
             .setColor(getColor(R.color.accent))
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_uvpn)
             .setContentIntent(openApp)
-            .addAction(Notification.Action.Builder(null, "Disconnect", disconnect).build())
+            .addAction(Notification.Action.Builder(
+                null, getString(R.string.disconnect), disconnect).build())
             .setOngoing(true)
             .build()
     }

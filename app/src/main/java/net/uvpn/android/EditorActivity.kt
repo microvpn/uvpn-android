@@ -59,7 +59,7 @@ class EditorActivity : AppCompatActivity() {
         val name = intent.getStringExtra(EXTRA_NAME)
         originalName = name
         binding.editorToolbar.title =
-            if (name != null) "Edit profile" else "New profile"
+            getString(if (name != null) R.string.edit_profile else R.string.new_profile)
         binding.editorToolbar.setNavigationOnClickListener { finish() }
 
         if (name != null) {
@@ -76,14 +76,14 @@ class EditorActivity : AppCompatActivity() {
         val name = binding.editorName.text.toString().trim()
         val body = binding.editorBody.text.toString()
         if (name.isEmpty()) {
-            Toast.makeText(this, "name required", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.name_required, Toast.LENGTH_SHORT).show()
             return
         }
         val prev = originalName
         if (prev != null && prev != name) store.delete(prev)
         store.put(name, body)
         UvpnState.selectedProfile.postValue(name)
-        Toast.makeText(this, "saved", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, R.string.saved, Toast.LENGTH_SHORT).show()
         finish()
     }
 }

@@ -2,6 +2,7 @@
 package net.uvpn.android
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -53,7 +54,7 @@ class ProfilesFragment : Fragment() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*" // .ovpn / .conf have no registered MIME type
         }
-        importPicker.launch(Intent.createChooser(pick, "Select a profile (.ovpn)"))
+        importPicker.launch(Intent.createChooser(pick, getString(R.string.select_profile_file)))
     }
 
     override fun onCreateView(
@@ -89,14 +90,15 @@ class ProfilesFragment : Fragment() {
                 row.profileName.text = name
                 row.profileRow.setOnClickListener { UvpnState.selectedProfile.value = name }
                 row.profileRow.setOnLongClickListener { showActions(name); true }
-                row.profileMenu.contentDescription = "Actions for $name"
+                row.profileMenu.contentDescription = getString(R.string.profile_actions_for, name)
                 row.profileMenu.setOnClickListener { showActions(name) }
                 rows.add(row)
             }
         }
         names.forEachIndexed { i, name ->
             val row = rows[i]
-            val remote = remotesLabel(store.get(name) ?: "") ?: "no server"
+            val remote = remotesLabel(requireContext(), store.get(name) ?: "")
+                ?: getString(R.string.no_server)
             row.profileRemote.text = remote
             row.profileMark.setRowSelected(name == selected)
             row.profileRow.isSelected = name == selected
@@ -106,8 +108,8 @@ class ProfilesFragment : Fragment() {
 
     fun showAddMenu(anchor: View) {
         PopupMenu(requireContext(), anchor).apply {
-            menu.add(0, MENU_IMPORT, 0, "Import .ovpn file")
-            menu.add(0, MENU_NEW, 1, "New profile")
+            menu.add(0, MENU_IMPORT, 0, R.string.import_ovpn)
+            menu.add(0, MENU_NEW, 1, R.string.new_profile)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     MENU_IMPORT -> launchImport()
@@ -127,7 +129,8 @@ class ProfilesFragment : Fragment() {
         dialog.behavior.skipCollapsed = true
         val sheet = SheetProfileBinding.inflate(layoutInflater)
         sheet.sheetName.text = name
-        sheet.sheetRemote.text = remotesLabel(store.get(name) ?: "") ?: "no server"
+        sheet.sheetRemote.text = remotesLabel(requireContext(), store.get(name) ?: "")
+            ?: getString(R.string.no_server)
         sheet.sheetMark.setRowSelected(name == UvpnState.selectedProfile.value)
 
         fun act(v: TextView, f: () -> Unit) {
@@ -145,7 +148,7 @@ class ProfilesFragment : Fragment() {
             promptName(name) { newName ->
                 if (newName == name) return@promptName
                 if (store.get(newName) != null) {
-                    toast("A profile named \"$newName\" already exists")
+                    toast(getString(R.string.profile_exists, newName))
                     return@promptName
                 }
                 store.rename(name, newName)
@@ -165,7 +168,7 @@ class ProfilesFragment : Fragment() {
     private fun addToHome(name: String) {
         val ctx = requireContext()
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) {
-            toast("launcher does not support home-screen shortcuts")
+            toast(getString(R.string.shortcuts_unsupported))
             return
         }
         val intent = Intent(ctx, ShortcutActivity::class.java).apply {
@@ -175,7 +178,7 @@ class ProfilesFragment : Fragment() {
         }
         val shortcut = ShortcutInfoCompat.Builder(ctx, "connect-$name")
             .setShortLabel(name)
-            .setLongLabel("Connect $name")
+            .setLongLabel(getString(R.string.shortcut_long_label, name))
             .setIcon(IconCompat.createWithResource(ctx, R.drawable.ic_shortcut_vpn))
             .setIntent(intent)
             .build()
@@ -185,14 +188,14 @@ class ProfilesFragment : Fragment() {
 
     private fun confirmDelete(name: String) {
         AlertDialog.Builder(requireContext())
-            .setTitle("Delete \"$name\"?")
-            .setPositiveButton("Delete") { _, _ ->
+            .setTitle(getString(R.string.delete_profile_title, name))
+            .setPositiveButton(R.string.action_delete) { _, _ ->
                 store.delete(name)
                 if (UvpnState.selectedProfile.value == name)
                     UvpnState.selectedProfile.value = store.names().firstOrNull()
                 refresh()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -204,12 +207,12 @@ class ProfilesFragment : Fragment() {
             addView(edit)
         }
         AlertDialog.Builder(requireContext())
-            .setTitle("Profile name")
+            .setTitle(R.string.profile_name)
             .setView(box)
-            .setPositiveButton("OK") { _, _ ->
+            .setPositiveButton(R.string.ok) { _, _ ->
                 edit.text.toString().trim().takeIf { it.isNotEmpty() }?.let(done)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -217,7 +220,7 @@ class ProfilesFragment : Fragment() {
         val text = requireContext().contentResolver.openInputStream(uri)
             ?.bufferedReader()?.readText()
         if (text.isNullOrBlank()) {
-            toast("could not read file"); return
+            toast(getString(R.string.file_unreadable)); return
         }
         promptName(displayName(uri)) { name ->
             store.put(name, text)
@@ -273,11 +276,11 @@ fun remotes(config: String): List<String> =
 
 /** Compact server label for a profile: "host:port", or "host:port +N more"
  *  when several `<connection>` blocks are present. */
-fun remotesLabel(config: String): String? {
+fun remotesLabel(ctx: Context, config: String): String? {
     val r = remotes(config)
     return when {
         r.isEmpty() -> null
         r.size == 1 -> r[0]
-        else -> "${r[0]} +${r.size - 1} more"
+        else -> ctx.getString(R.string.remotes_more, r[0], r.size - 1)
     }
 }

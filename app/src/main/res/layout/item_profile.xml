@@ -51,6 +51,7 @@
         android:layout_width="48dp"
         android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/profile_actions"
         android:src="@drawable/ic_more"
         android:tint="@color/text_dim" />
 </LinearLayout>

@@ -23,7 +23,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="DOWNLOAD"
+                android:text="@string/download_label"
                 android:textAppearance="@style/TextAppearance.Uvpn.Label"
                 android:textColor="@color/download" />
 
@@ -59,7 +59,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="UPLOAD"
+                android:text="@string/upload_label"
                 android:textAppearance="@style/TextAppearance.Uvpn.Label"
                 android:textColor="@color/upload" />
 
@@ -100,7 +100,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="LAST 60 SECONDS"
+                android:accessibilityHeading="true"
+                android:text="@string/last_60_seconds_label"
                 android:textAppearance="@style/TextAppearance.Uvpn.Label" />
 
             <TextView
@@ -164,7 +165,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="14dp"
-                android:text="Add a server to this session…"
+                android:text="@string/add_server_ellipsis"
                 android:textAppearance="@style/TextAppearance.Uvpn.Body"
                 android:textColor="@color/accent" />
         </LinearLayout>
