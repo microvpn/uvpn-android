@@ -4,22 +4,26 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/uvpn_bg"
     android:orientation="vertical">
 
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/options_toolbar"
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
-        android:background="@color/brand"
-        app:titleTextColor="@color/on_brand"
-        app:navigationIcon="@android:drawable/ic_menu_close_clear_cancel"
+        android:background="@color/uvpn_bg"
+        app:titleTextColor="@color/text"
+        app:navigationIcon="@drawable/ic_close"
+        app:navigationIconTint="@color/text"
+        app:navigationContentDescription="Close"
         app:title="@string/options_title" />
 
     <com.google.android.material.checkbox.MaterialCheckBox
         android:id="@+id/options_redirect_v4"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:layout_marginTop="12dp"
         android:minHeight="48dp"
         android:text="@string/options_redirect_v4" />
@@ -28,7 +32,8 @@
         android:id="@+id/options_redirect_v6"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:minHeight="48dp"
         android:text="@string/options_redirect_v6" />
 
@@ -39,8 +44,10 @@
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/options_save"
-        android:layout_width="match_parent"
+        style="@style/Widget.Uvpn.Button.Accent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_margin="12dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_margin="16dp"
         android:text="@string/save" />
 </LinearLayout>

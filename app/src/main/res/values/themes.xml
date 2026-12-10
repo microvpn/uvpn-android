@@ -26,5 +26,6 @@
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/text_dim</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Uvpn.BottomSheet</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.Uvpn.Dialog</item>
     </style>
 </resources>

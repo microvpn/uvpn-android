@@ -829,6 +829,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         )
         return Notification.Builder(this, CHANNEL)
             .setContentTitle(profileName ?: "uvpn")
+            .setColor(getColor(R.color.accent))
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_uvpn)
             .setContentIntent(openApp)

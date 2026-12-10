@@ -27,6 +27,7 @@ class ProfileOptionsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityProfileOptionsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.root.padForSystemBars()
         store = ProfileStore(this)
 
         val n = intent.getStringExtra(EXTRA_NAME)

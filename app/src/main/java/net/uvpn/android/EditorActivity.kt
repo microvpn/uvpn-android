@@ -23,7 +23,7 @@ class EditorActivity : AppCompatActivity() {
     private var originalName: String? = null
 
     private val sample = """
-        # OpenVPN client config — a stock .ovpn works as-is
+        # OpenVPN-compatible client config — a stock .ovpn works as-is
         # (unknown options are ignored).
         client
         dev tun0
@@ -53,6 +53,7 @@ class EditorActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityEditorBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.root.padForSystemBars()
         store = ProfileStore(this)
 
         val name = intent.getStringExtra(EXTRA_NAME)

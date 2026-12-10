@@ -4,21 +4,25 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/uvpn_bg"
     android:orientation="vertical">
 
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/editor_toolbar"
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
-        android:background="@color/brand"
-        app:titleTextColor="@color/on_brand"
-        app:navigationIcon="@android:drawable/ic_menu_close_clear_cancel"
+        android:background="@color/uvpn_bg"
+        app:titleTextColor="@color/text"
+        app:navigationIcon="@drawable/ic_close"
+        app:navigationIconTint="@color/text"
+        app:navigationContentDescription="Close"
         app:title="Edit profile" />
 
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:layout_marginTop="8dp"
         android:hint="Profile name">
 
@@ -36,20 +40,24 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:layout_margin="12dp"
-        android:background="#11000000"
+        android:background="@drawable/bg_card"
+        android:textColor="@color/log_text"
+        android:textColorHint="@color/text_dim"
         android:gravity="top|start"
         android:fontFamily="monospace"
         android:textSize="13sp"
         android:padding="12dp"
         android:inputType="textMultiLine|textNoSuggestions"
         android:scrollbars="vertical"
-        android:hint="OpenVPN-style config — a stock .ovpn works as-is"
+        android:hint="OpenVPN-compatible config — a stock .ovpn works as-is"
         android:importantForAutofill="no" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/editor_save"
-        android:layout_width="match_parent"
+        style="@style/Widget.Uvpn.Button.Accent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_margin="12dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_margin="16dp"
         android:text="Save" />
 </LinearLayout>

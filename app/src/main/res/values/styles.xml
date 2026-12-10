@@ -89,7 +89,11 @@
         <item name="android:textSize">15sp</item>
     </style>
 
-    <!-- Bottom sheets and dialogs: a lighter grey, rounded -->
+    <!-- Dialogs and bottom sheets: a lighter grey, rounded -->
+    <style name="ThemeOverlay.Uvpn.Dialog" parent="ThemeOverlay.Material3.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+    </style>
+
     <style name="ThemeOverlay.Uvpn.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
         <item name="bottomSheetStyle">@style/Widget.Uvpn.BottomSheet</item>
     </style>

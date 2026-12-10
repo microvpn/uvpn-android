@@ -198,9 +198,14 @@ class ProfilesFragment : Fragment() {
 
     private fun promptName(initial: String, done: (String) -> Unit) {
         val edit = EditText(requireContext()).apply { setText(initial) }
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val box = android.widget.FrameLayout(requireContext()).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(edit)
+        }
         AlertDialog.Builder(requireContext())
             .setTitle("Profile name")
-            .setView(edit)
+            .setView(box)
             .setPositiveButton("OK") { _, _ ->
                 edit.text.toString().trim().takeIf { it.isNotEmpty() }?.let(done)
             }
