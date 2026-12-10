@@ -18,6 +18,11 @@ set(OPENSSL_DIR "${REPO_ROOT}/prebuilt/${ANDROID_ABI}")
 if(NOT EXISTS "${UVPN_ROOT}/src/main.c")
     message(FATAL_ERROR "uvpn sources not found at ${UVPN_ROOT}")
 endif()
+# libdco owns the transport sockets (socket.c) since it took them over from
+# uvpn's transport.c; an older libdco checkout cannot build this tree
+if(NOT EXISTS "${LIBDCO_ROOT}/src/socket.c")
+    message(FATAL_ERROR "libdco sources not found at ${LIBDCO_ROOT}, or too old (no src/socket.c)")
+endif()
 if(NOT EXISTS "${OPENSSL_DIR}/lib/libcrypto.a")
     message(FATAL_ERROR "OpenSSL for ${ANDROID_ABI} not found — run scripts/build-openssl-android.sh")
 endif()
@@ -36,6 +41,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gen/version.h"
 add_library(uvpn SHARED
     jni_bridge.c
     ${LIBDCO_ROOT}/src/udco.c
+    ${LIBDCO_ROOT}/src/socket.c
     ${LIBDCO_ROOT}/src/dco_userspace_only.c
     ${UVPN_ROOT}/src/main.c
     ${UVPN_ROOT}/src/config.c
@@ -46,18 +52,6 @@ add_library(uvpn SHARED
     ${UVPN_ROOT}/src/rawkey.c
     ${UVPN_ROOT}/src/session.c
     ${UVPN_ROOT}/src/log.c)
-
-# The transport sockets are moving from uvpn (transport.c) into libdco
-# (socket.c): the two changes land as a pair (microvpn/libdco#1 and
-# microvpn/uvpn#1).  Build whichever side the sibling checkouts have, so this
-# list works before and after; once both are merged, make socket.c
-# unconditional above and drop transport.c.
-if(EXISTS "${LIBDCO_ROOT}/src/socket.c")
-    target_sources(uvpn PRIVATE ${LIBDCO_ROOT}/src/socket.c)
-endif()
-if(EXISTS "${UVPN_ROOT}/src/transport.c")
-    target_sources(uvpn PRIVATE ${UVPN_ROOT}/src/transport.c)
-endif()
 
 target_include_directories(uvpn PRIVATE
     ${UVPN_ROOT}/src
