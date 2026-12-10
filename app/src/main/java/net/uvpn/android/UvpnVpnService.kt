@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.system.OsConstants
 import android.util.Log
 import java.io.File
 
@@ -630,11 +631,30 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         if (redirect6) {
             builder.addRoute("::", 0); routeLabels.add("::/0")
         }
+        // Android blocks IPv6 when the tun has no IPv6 address.  On an IPv4
+        // split tunnel let IPv6 use the underlying network instead; when any
+        // server asked for a default route (redirect-gateway in either family,
+        // even one it gave no address for, or the default as plain routes)
+        // keep it blocked, so it cannot leak around the tunnel.  Routes and
+        // resolvers of a family without an address are unusable and would
+        // lift the block, so they are skipped.
+        val fullTunnel = redirectGw4 || redirectGw6 || serverInfo.values.any {
+            "0.0.0.0/0" in it.routes || "::/0" in it.routes ||
+                ("0.0.0.0/1" in it.routes && "128.0.0.0/1" in it.routes)
+        }
+        val bypassV6 = haveV4 && !haveV6 && !fullTunnel
+        if (bypassV6) builder.allowFamily(OsConstants.AF_INET6)
+        fun usable(kind: String, ip: java.net.InetAddress): Boolean {
+            val have = if (ip.address.size == 16) haveV6 else haveV4
+            if (!have) log("uvpn: skipping $kind ${ip.hostAddress}: no address in its family")
+            return have
+        }
         routeSnap.forEach { (d, plen) ->
-            valid("route", d, plen)?.let { route("pushed", it, plen) }
+            valid("route", d, plen)?.takeIf { usable("route", it) }
+                ?.let { route("pushed", it, plen) }
         }
         val dnsAdded = mutableListOf<String>()
-        dnsIps.forEach {
+        dnsIps.filter { usable("DNS server", it) }.forEach {
             try {
                 builder.addDnsServer(it)
                 dnsAdded.add(it.hostAddress!!)
@@ -679,7 +699,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             val al = addrIps.map { "${it.first.hostAddress}/${it.second}" }
             log("uvpn: tun ${if (firstTime) "established" else "re-established"} and attached (" +
                 "${al.joinToString(" ")}, routes ${routeLabels.joinToString(" ")}" +
-                (if (dnsAdded.isNotEmpty()) ", dns ${dnsAdded.joinToString(" ")}" else "") + ")")
+                (if (dnsAdded.isNotEmpty()) ", dns ${dnsAdded.joinToString(" ")}" else "") +
+                (if (bypassV6) ", IPv6 outside the VPN" else "") + ")")
             UvpnState.info.postValue(
                 UvpnState.ConnInfo(al, routeLabels, dnsAdded,
                                    remotes(currentConfig.orEmpty()), connectedSinceMs)
