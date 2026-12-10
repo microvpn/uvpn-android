@@ -49,6 +49,9 @@ object UvpnState {
         val dns: List<String>,
     )
 
+    /** One traffic sample: when it was taken and the rates then. */
+    data class RateSample(val atMs: Long, val rxRate: Long, val txRate: Long)
+
     val state = MutableLiveData(UvpnVpnService.State.DISCONNECTED)
     val stateDetail = MutableLiveData("")
     val stats = MutableLiveData<Stats?>(null)
@@ -101,11 +104,32 @@ object UvpnState {
         }
     }
 
+    // The rates of the last minute, oldest first, for the traffic graph.
+    const val HISTORY_MS = 60_000L
+    private val history = ArrayDeque<RateSample>()
+
+    /** A new stats poll: publish it and keep its rates for the graph. */
+    fun pushStats(st: Stats, nowMs: Long) {
+        synchronized(history) {
+            history.addLast(RateSample(nowMs, st.rxRate, st.txRate))
+            while (history.first().atMs < nowMs - HISTORY_MS - 5_000) history.removeFirst()
+        }
+        stats.postValue(st)
+    }
+
+    fun rateHistory(): List<RateSample> = synchronized(history) { history.toList() }
+
+    /** A new engine run: its counters start over, so drop the old ones. */
+    fun resetTraffic() {
+        synchronized(history) { history.clear() }
+        stats.postValue(null)
+    }
+
     fun setState(s: UvpnVpnService.State, detail: String) {
         state.postValue(s)
         stateDetail.postValue(detail)
         if (s == UvpnVpnService.State.DISCONNECTED) {
-            stats.postValue(null)
+            resetTraffic()
             info.postValue(null)
             serverInfos.postValue(emptyList())
             authPending.postValue(null)
@@ -114,17 +138,24 @@ object UvpnState {
     }
 }
 
-/** Human-readable byte count, e.g. 1.5 MB. */
-fun formatBytes(b: Long): String {
-    if (b < 1024) return "$b B"
-    val units = arrayOf("KB", "MB", "GB", "TB")
-    var v = b.toDouble() / 1024
+/** @v in the largest unit that keeps it under 1000 (steps of 1024), with
+ *  one decimal below @decimalsBelow. */
+private fun scaled(v: Long, units: Array<String>, decimalsBelow: Int): String {
+    var x = v.coerceAtLeast(0).toDouble()
     var i = 0
-    while (v >= 1024 && i < units.size - 1) { v /= 1024; i++ }
-    return String.format(Locale.US, "%.1f %s", v, units[i])
+    while (x >= 1000 && i < units.size - 1) { x /= 1024; i++ }
+    // compare after rounding, so 10239 B/s reads "10 KB/s", not "10.0 KB/s"
+    return if (i > 0 && Math.round(x * 10) < decimalsBelow * 10)
+        String.format(Locale.US, "%.1f %s", x, units[i])
+    else String.format(Locale.US, "%d %s", Math.round(x), units[i])
 }
 
-fun formatRate(bytesPerSec: Long): String = "${formatBytes(bytesPerSec)}/s"
+/** A byte count, e.g. "12.4 MB" or "512 KB". */
+fun formatBytes(b: Long): String = scaled(b, arrayOf("B", "KB", "MB", "GB", "TB"), 100)
+
+/** A rate, e.g. "1.5 MB/s" or "840 KB/s". */
+fun formatRate(bytesPerSec: Long): String =
+    scaled(bytesPerSec, arrayOf("B/s", "KB/s", "MB/s", "GB/s"), 10)
 
 /** Elapsed time as M:SS, or H:MM:SS from one hour on. */
 fun formatDuration(seconds: Long): String {

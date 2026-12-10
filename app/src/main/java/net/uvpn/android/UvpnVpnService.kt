@@ -236,6 +236,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         connectedSinceMs = 0L
         trafficSeen = false
         lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
+        UvpnState.resetTraffic()
         UvpnNative.listener = this
         setState(State.CONNECTING, "handshaking")
 
@@ -713,9 +714,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             }
         }
         lastRxBytes = rxBytes; lastTxBytes = txBytes; lastStatsAt = nowMs
-        UvpnState.stats.postValue(
+        UvpnState.pushStats(
             UvpnState.Stats(rxBytes, txBytes, rxPkts, txPkts,
-                            rxRate.coerceAtLeast(0), txRate.coerceAtLeast(0))
+                            rxRate.coerceAtLeast(0), txRate.coerceAtLeast(0)),
+            nowMs
         )
         if (!trafficSeen && (rxBytes > 0 || txBytes > 0)) {
             trafficSeen = true

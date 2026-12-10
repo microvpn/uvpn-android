@@ -1,168 +1,131 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<!-- The session: traffic now and over the last minute, then the servers -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:orientation="horizontal">
 
-        <!-- Connection info -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
+        <LinearLayout
+            android:id="@+id/rx_tile"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            app:cardCornerRadius="16dp"
-            app:cardElevation="2dp">
+            android:layout_weight="1"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-            <LinearLayout
-                android:layout_width="match_parent"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:text="DOWNLOAD"
+                android:textAppearance="@style/TextAppearance.Uvpn.Label"
+                android:textColor="@color/download" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Connection info"
-                    android:textStyle="bold"
-                    android:textColor="@color/brand"
-                    android:layout_marginBottom="8dp" />
+            <TextView
+                android:id="@+id/rx_rate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Uvpn.Heading"
+                android:textSize="20sp" />
 
-                <TextView
-                    android:id="@+id/info_empty"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="13sp"
-                    android:text="Not connected." />
+            <TextView
+                android:id="@+id/rx_total"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Uvpn.Body.Dim"
+                android:textSize="13sp" />
+        </LinearLayout>
+        <Space android:layout_width="10dp" android:layout_height="0dp" />
 
-                <!-- one item_server_info section per connected server -->
-                <LinearLayout
-                    android:id="@+id/info_sections"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone" />
-
-                <!-- session-level uptime; label · ":" · value, value column
-                     (2) stretches so a long value wraps aligned after ":" -->
-                <TableLayout
-                    android:id="@+id/info_uptime_table"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:stretchColumns="2"
-                    android:shrinkColumns="2"
-                    android:visibility="gone">
-
-                    <TableRow>
-                        <TextView style="@style/InfoLabel" android:text="Uptime" />
-                        <TextView style="@style/InfoColon" android:text=":" />
-                        <TextView android:id="@+id/info_uptime" style="@style/InfoValue" />
-                    </TableRow>
-                </TableLayout>
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- Statistics -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
+        <LinearLayout
+            android:id="@+id/tx_tile"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            app:cardCornerRadius="16dp"
-            app:cardElevation="2dp">
+            android:layout_weight="1"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-            <LinearLayout
-                android:layout_width="match_parent"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:text="UPLOAD"
+                android:textAppearance="@style/TextAppearance.Uvpn.Label"
+                android:textColor="@color/upload" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Statistics"
-                    android:textStyle="bold"
-                    android:textColor="@color/brand"
-                    android:layout_marginBottom="12dp" />
+            <TextView
+                android:id="@+id/tx_rate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Uvpn.Heading"
+                android:textSize="20sp" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="▼ Download"
-                            android:textColor="@color/rx_accent"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/rx_rate"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="0 B/s"
-                            android:textSize="20sp" />
-
-                        <TextView
-                            android:id="@+id/rx_total"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="0 B total"
-                            android:textColor="?android:attr/textColorSecondary"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="▲ Upload"
-                            android:textColor="@color/tx_accent"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tx_rate"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="0 B/s"
-                            android:textSize="20sp" />
-
-                        <TextView
-                            android:id="@+id/tx_total"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="0 B total"
-                            android:textColor="?android:attr/textColorSecondary"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/packets_text"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:textColor="?android:attr/textColorSecondary"
-                    android:textSize="12sp"
-                    android:text="" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
+            <TextView
+                android:id="@+id/tx_total"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Uvpn.Body.Dim"
+                android:textSize="13sp" />
+        </LinearLayout>
     </LinearLayout>
-</FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/graph_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="14dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="LAST 60 SECONDS"
+                android:textAppearance="@style/TextAppearance.Uvpn.Label" />
+
+            <TextView
+                android:id="@+id/graph_peak"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textAppearance="@style/TextAppearance.Uvpn.Small" />
+        </LinearLayout>
+
+        <net.uvpn.android.TrafficGraphView
+            android:id="@+id/graph"
+            android:layout_width="match_parent"
+            android:layout_height="96dp"
+            android:layout_marginTop="10dp"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+
+    <!-- one item_server_info section per connected server -->
+    <LinearLayout
+        android:id="@+id/info_sections"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone" />
+</LinearLayout>

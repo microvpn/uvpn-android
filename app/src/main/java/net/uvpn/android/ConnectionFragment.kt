@@ -4,23 +4,20 @@ package net.uvpn.android
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import net.uvpn.android.databinding.FragmentConnectionBinding
 import net.uvpn.android.databinding.ItemServerInfoBinding
-import java.util.Locale
-import java.util.concurrent.TimeUnit
 
-/** The session part of the main screen: an info card (one section per
- *  connected server: its pushed IP, routes, DNS; plus session uptime) and
- *  a live statistics card. */
+/** The session part of the main screen: download and upload now and in
+ *  total, the last minute of traffic, and one section per server. */
 class ConnectionFragment : Fragment() {
 
     private var _b: FragmentConnectionBinding? = null
     private val b get() = _b!!
-    private val ticker = Handler(Looper.getMainLooper())
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, s: Bundle?
@@ -29,30 +26,34 @@ class ConnectionFragment : Fragment() {
         return b.root
     }
 
+    // scrolls the graph each second, also while no stats arrive
+    private val ticker = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            renderStats(UvpnState.stats.value)
+            ticker.postDelayed(this, 1000)
+        }
+    }
+
     override fun onViewCreated(view: View, s: Bundle?) {
-        UvpnState.info.observe(viewLifecycleOwner) { renderInfo() }
         UvpnState.serverInfos.observe(viewLifecycleOwner) { renderInfo() }
         UvpnState.stats.observe(viewLifecycleOwner) { renderStats(it) }
-        renderInfo()
-        renderStats(UvpnState.stats.value)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ticker.post(tick)
+    }
+
+    override fun onStop() {
+        ticker.removeCallbacks(tick)
+        super.onStop()
     }
 
     private fun renderInfo() {
-        ticker.removeCallbacksAndMessages(null)
         val servers = UvpnState.serverInfos.value.orEmpty()
-        val info = UvpnState.info.value
-        if (servers.isEmpty()) {
-            b.infoEmpty.visibility = View.VISIBLE
-            b.infoSections.visibility = View.GONE
-            b.infoUptimeTable.visibility = View.GONE
-            b.infoSections.removeAllViews()
-            return
-        }
-        b.infoEmpty.visibility = View.GONE
-        b.infoSections.visibility = View.VISIBLE
-
-        // one section per connected server, showing what it pushed
         b.infoSections.removeAllViews()
+        b.infoSections.visibility = if (servers.isEmpty()) View.GONE else View.VISIBLE
         val inflater = LayoutInflater.from(requireContext())
         for (s in servers) {
             val row = ItemServerInfoBinding.inflate(inflater, b.infoSections, false)
@@ -70,44 +71,35 @@ class ConnectionFragment : Fragment() {
             }
             b.infoSections.addView(row.root)
         }
-
-        // session uptime, ticking every second until the info changes / view dies
-        if (info == null) {
-            b.infoUptimeTable.visibility = View.GONE
-            return
-        }
-        b.infoUptimeTable.visibility = View.VISIBLE
-        ticker.post(object : Runnable {
-            override fun run() {
-                if (_b == null || UvpnState.info.value !== info) return
-                val up = TimeUnit.MILLISECONDS.toSeconds(
-                    System.currentTimeMillis() - info.connectedSinceMs
-                ).coerceAtLeast(0)
-                b.infoUptime.text = String.format(Locale.US, "%02d:%02d:%02d",
-                    up / 3600, (up % 3600) / 60, up % 60)
-                ticker.postDelayed(this, 1000)
-            }
-        })
     }
 
     private fun List<String>.joinIfAny() = if (isEmpty()) "—" else joinToString(", ")
 
     private fun renderStats(st: UvpnState.Stats?) {
-        if (st == null) {
-            b.rxRate.text = "0 B/s"; b.txRate.text = "0 B/s"
-            b.rxTotal.text = "0 B total"; b.txTotal.text = "0 B total"
-            b.packetsText.text = ""
-            return
-        }
-        b.rxRate.text = formatRate(st.rxRate)
-        b.txRate.text = formatRate(st.txRate)
-        b.rxTotal.text = "${formatBytes(st.rxBytes)} total"
-        b.txTotal.text = "${formatBytes(st.txBytes)} total"
-        b.packetsText.text = "packets  ▼ ${st.rxPkts}   ▲ ${st.txPkts}"
+        val now = SystemClock.elapsedRealtime()
+        val history = UvpnState.rateHistory()
+        // no poll for a while (reconnecting): nothing is flowing now
+        val fresh = history.lastOrNull()?.let { now - it.atMs < STALE_MS } == true
+        val rx = if (fresh) st?.rxRate ?: 0 else 0
+        val tx = if (fresh) st?.txRate ?: 0 else 0
+        b.rxRate.text = formatRate(rx)
+        b.txRate.text = formatRate(tx)
+        b.rxTotal.text = formatBytes(st?.rxBytes ?: 0)
+        b.txTotal.text = formatBytes(st?.txBytes ?: 0)
+        b.rxTile.contentDescription =
+            "Download ${b.rxRate.text}, ${b.rxTotal.text} this session"
+        b.txTile.contentDescription =
+            "Upload ${b.txRate.text}, ${b.txTotal.text} this session"
+
+        b.graph.setSamples(history, now)
+        b.graphPeak.text = "peak ${formatRate(b.graph.peak)}"
+    }
+
+    private companion object {
+        const val STALE_MS = 5_000L
     }
 
     override fun onDestroyView() {
-        ticker.removeCallbacksAndMessages(null)
         _b = null
         super.onDestroyView()
     }
