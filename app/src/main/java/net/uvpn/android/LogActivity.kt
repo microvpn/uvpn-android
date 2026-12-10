@@ -3,31 +3,26 @@ package net.uvpn.android
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
 import android.widget.ScrollView
-import androidx.fragment.app.Fragment
-import net.uvpn.android.databinding.FragmentLogBinding
+import androidx.appcompat.app.AppCompatActivity
+import net.uvpn.android.databinding.ActivityLogBinding
 
-/** The Log tab: the engine's live log with clear and share. */
-class LogFragment : Fragment() {
+/** The engine's live log, with share and clear. */
+class LogActivity : AppCompatActivity() {
 
-    private var _b: FragmentLogBinding? = null
-    private val b get() = _b!!
+    private lateinit var b: ActivityLogBinding
 
-    override fun onCreateView(
-        inflater: LayoutInflater, container: ViewGroup?, s: Bundle?
-    ): View {
-        _b = FragmentLogBinding.inflate(inflater, container, false)
-        return b.root
-    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        b = ActivityLogBinding.inflate(layoutInflater)
+        setContentView(b.root)
+        b.root.padForSystemBars()
 
-    override fun onViewCreated(view: View, s: Bundle?) {
-        UvpnState.log.observe(viewLifecycleOwner) { text ->
+        UvpnState.log.observe(this) { text ->
             b.logText.text = text
             b.logScroll.post { b.logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
         }
+        b.logBack.setOnClickListener { finish() }
         b.logClear.setOnClickListener { UvpnState.clearLog() }
         b.logShare.setOnClickListener { shareLog() }
     }
@@ -41,10 +36,5 @@ class LogFragment : Fragment() {
             putExtra(Intent.EXTRA_TEXT, text)
         }
         startActivity(Intent.createChooser(intent, "Share log"))
-    }
-
-    override fun onDestroyView() {
-        _b = null
-        super.onDestroyView()
     }
 }

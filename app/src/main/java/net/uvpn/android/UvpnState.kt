@@ -125,3 +125,10 @@ fun formatBytes(b: Long): String {
 }
 
 fun formatRate(bytesPerSec: Long): String = "${formatBytes(bytesPerSec)}/s"
+
+/** Elapsed time as M:SS, or H:MM:SS from one hour on. */
+fun formatDuration(seconds: Long): String {
+    val s = seconds.coerceAtLeast(0)
+    return if (s < 3600) String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+    else String.format(Locale.US, "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+}

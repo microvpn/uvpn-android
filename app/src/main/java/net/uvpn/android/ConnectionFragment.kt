@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 package net.uvpn.android
 
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,9 +13,9 @@ import net.uvpn.android.databinding.ItemServerInfoBinding
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** The Connection tab: status, the connect/disconnect action, an info card
- *  (one section per connected server: its pushed IP, routes, DNS; plus
- *  session uptime) and a live statistics card. */
+/** The session part of the main screen: an info card (one section per
+ *  connected server: its pushed IP, routes, DNS; plus session uptime) and
+ *  a live statistics card. */
 class ConnectionFragment : Fragment() {
 
     private var _b: FragmentConnectionBinding? = null
@@ -32,63 +30,11 @@ class ConnectionFragment : Fragment() {
     }
 
     override fun onViewCreated(view: View, s: Bundle?) {
-        b.connectButton.setOnClickListener {
-            val act = activity as? MainActivity ?: return@setOnClickListener
-            when (UvpnState.state.value) {
-                UvpnVpnService.State.DISCONNECTED, null -> {
-                    val name = UvpnState.selectedProfile.value
-                    if (name != null) act.requestConnect(name)
-                }
-                else -> act.requestDisconnect()
-            }
-        }
-
-        UvpnState.state.observe(viewLifecycleOwner) { render() }
-        UvpnState.stateDetail.observe(viewLifecycleOwner) { render() }
-        UvpnState.selectedProfile.observe(viewLifecycleOwner) { render() }
-        UvpnState.activeProfiles.observe(viewLifecycleOwner) { render() }
         UvpnState.info.observe(viewLifecycleOwner) { renderInfo() }
         UvpnState.serverInfos.observe(viewLifecycleOwner) { renderInfo() }
         UvpnState.stats.observe(viewLifecycleOwner) { renderStats(it) }
-        render()
         renderInfo()
         renderStats(UvpnState.stats.value)
-    }
-
-    private fun render() {
-        val state = UvpnState.state.value ?: UvpnVpnService.State.DISCONNECTED
-        val detail = UvpnState.stateDetail.value.orEmpty()
-        val (label, color) = when (state) {
-            UvpnVpnService.State.CONNECTED ->
-                "Connected" to resColor(R.color.state_connected)
-            UvpnVpnService.State.CONNECTING ->
-                "Connecting" to resColor(R.color.state_connecting)
-            UvpnVpnService.State.RECONNECTING ->
-                "Reconnecting" to resColor(R.color.state_connecting)
-            UvpnVpnService.State.DISCONNECTED ->
-                "Disconnected" to resColor(R.color.state_disconnected)
-        }
-        b.stateText.text = if (detail.isNotEmpty() && state != UvpnVpnService.State.CONNECTED)
-            "$label — $detail" else label
-        b.stateDot.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL; setColor(color)
-        }
-
-        // While a session is up, list every joined profile (a multi-profile
-        // session has more than one); otherwise show the selected profile.
-        val active = UvpnState.activeProfiles.value.orEmpty()
-        val connected = state != UvpnVpnService.State.DISCONNECTED
-        b.profileLabel.text = when {
-            connected && active.size > 1 -> "Profiles: ${active.joinToString(", ")}"
-            connected && active.size == 1 -> "Profile: ${active[0]}"
-            else -> UvpnState.selectedProfile.value?.let { "Profile: $it" }
-                ?: "No profile selected"
-        }
-
-        b.connectButton.text = if (connected)
-            getString(R.string.disconnect) else getString(R.string.connect)
-        b.connectButton.isEnabled =
-            connected || UvpnState.selectedProfile.value != null
     }
 
     private fun renderInfo() {
@@ -159,9 +105,6 @@ class ConnectionFragment : Fragment() {
         b.txTotal.text = "${formatBytes(st.txBytes)} total"
         b.packetsText.text = "packets  ▼ ${st.rxPkts}   ▲ ${st.txPkts}"
     }
-
-    private fun resColor(id: Int) =
-        try { resources.getColor(id, null) } catch (e: Exception) { Color.GRAY }
 
     override fun onDestroyView() {
         ticker.removeCallbacksAndMessages(null)

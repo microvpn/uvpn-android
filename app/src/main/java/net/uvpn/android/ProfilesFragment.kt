@@ -86,7 +86,7 @@ class ProfilesFragment : Fragment() {
         )
     }
 
-    private fun showAddMenu(anchor: View) {
+    fun showAddMenu(anchor: View) {
         PopupMenu(requireContext(), anchor).apply {
             menu.add("Import .ovpn file")
             menu.add("New profile")

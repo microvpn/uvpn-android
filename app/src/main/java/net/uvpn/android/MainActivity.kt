@@ -7,24 +7,31 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Log
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.fragment.app.Fragment
-import androidx.viewpager2.adapter.FragmentStateAdapter
-import com.google.android.material.tabs.TabLayoutMediator
+import androidx.lifecycle.Lifecycle
 import net.uvpn.android.databinding.ActivityMainBinding
 
 /**
- * Hosts the three tabs (Connection / Profiles / Log) and owns everything
- * that needs an Activity: the VPN consent flow and the credentials prompt
- * for bare `auth-user-pass` profiles.
+ * The one screen: the logo as status orb, the profile and its status, the
+ * one action that fits the state, then the profiles (disconnected) or the
+ * session.  Owns everything that needs an Activity: the VPN consent flow
+ * and the credentials prompt for bare `auth-user-pass` profiles.
  *
  * This activity is exported (launcher entry), so it trusts NO intent
  * extras: any app can start it.  Shell/CI control (import, connect,
@@ -55,20 +62,24 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* result irrelevant; the FGS runs either way */ }
 
-    private val titles by lazy {
-        arrayOf(
-            getString(R.string.tab_connection),
-            getString(R.string.tab_profiles),
-            getString(R.string.tab_log),
-        )
-    }
+    // a sign-in prompt is out: shown in the status until the session settles
+    private var signInPending = false
+
+    // the status last announced to accessibility services
+    private var lastPhase: Phase? = null
+    private var lastSignIn = false
+
+    // drives the uptime and the "…" of busy states
+    private val ticker = Handler(Looper.getMainLooper())
+    private var dots = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        setSupportActionBar(binding.toolbar)
+        binding.content.padForSystemBars()
         store = ProfileStore(this)
+        signInPending = savedInstanceState?.getBoolean(KEY_SIGN_IN) ?: false
 
         if (UvpnState.selectedProfile.value == null)
             UvpnState.selectedProfile.value = store.lastUsed ?: store.names().firstOrNull()
@@ -85,17 +96,18 @@ class MainActivity : AppCompatActivity() {
             notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        binding.pager.adapter = object : FragmentStateAdapter(this) {
-            override fun getItemCount() = 3
-            override fun createFragment(position: Int): Fragment = when (position) {
-                0 -> ConnectionFragment()
-                1 -> ProfilesFragment()
-                else -> LogFragment()
-            }
+        binding.primaryButton.setOnClickListener { onPrimary() }
+        binding.showLog.setOnClickListener {
+            startActivity(Intent(this, LogActivity::class.java))
         }
-        TabLayoutMediator(binding.tabs, binding.pager) { tab, pos ->
-            tab.text = titles[pos]
-        }.attach()
+        UvpnState.state.observe(this) {
+            if (it != UvpnVpnService.State.CONNECTING) signInPending = false
+            render()
+        }
+        UvpnState.stateDetail.observe(this) { render() }
+        UvpnState.selectedProfile.observe(this) { render() }
+        UvpnState.activeProfiles.observe(this) { render() }
+        UvpnState.info.observe(this) { render() }
 
         // When launched from a home-screen shortcut, get out of the way
         // once connected — send the app to the background so the user
@@ -147,9 +159,153 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        render() // profiles may have changed in the editor
+    }
+
+    override fun onStop() {
+        ticker.removeCallbacksAndMessages(null)
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putBoolean(KEY_SIGN_IN, signInPending)
+    }
+
+    // --- the status and the one action ---
+
+    private enum class Phase { NO_PROFILES, IDLE, CONNECTING, CONNECTED, DISCONNECTING }
+
+    private fun phase(): Phase {
+        val state = UvpnState.state.value ?: UvpnVpnService.State.DISCONNECTED
+        return when (state) {
+            UvpnVpnService.State.CONNECTED -> Phase.CONNECTED
+            UvpnVpnService.State.CONNECTING,
+            UvpnVpnService.State.RECONNECTING -> Phase.CONNECTING
+            UvpnVpnService.State.DISCONNECTED -> when {
+                UvpnState.stateDetail.value == "disconnecting" -> Phase.DISCONNECTING
+                store.names().isEmpty() -> Phase.NO_PROFILES
+                else -> Phase.IDLE
+            }
+        }
+    }
+
+    /** The profile the screen is about: the session's while one runs, else
+     *  the one Connect would use. */
+    private fun profile(): String? =
+        UvpnState.activeProfiles.value?.firstOrNull()
+            ?: UvpnState.selectedProfile.value
+            ?: store.names().firstOrNull()
+
+    private fun render() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val phase = phase()
+        binding.orb.mode = when (phase) {
+            Phase.CONNECTED -> DiamondLogoView.Mode.CONNECTED
+            Phase.CONNECTING, Phase.DISCONNECTING -> DiamondLogoView.Mode.CONNECTING
+            else -> DiamondLogoView.Mode.IDLE
+        }
+        binding.title.text = if (phase == Phase.NO_PROFILES) "No profiles" else profile()
+
+        when (phase) {
+            Phase.NO_PROFILES -> setPrimary("Add a profile…", accent = true)
+            Phase.IDLE -> setPrimary("Connect", accent = true)
+            Phase.CONNECTING -> setPrimary("Cancel", accent = false)
+            Phase.CONNECTED -> setPrimary("Disconnect", accent = false)
+            Phase.DISCONNECTING -> setPrimary("Disconnecting…", accent = false, enabled = false)
+        }
+
+        val idle = phase == Phase.IDLE || phase == Phase.NO_PROFILES
+        binding.profilesSection.visibility = if (idle) View.VISIBLE else View.GONE
+        binding.sessionSection.visibility = if (idle) View.GONE else View.VISIBLE
+
+        ticker.removeCallbacksAndMessages(null)
+        tick()
+        // say the status once per change, not at each tick
+        if (phase != lastPhase || signInPending != lastSignIn) {
+            if (lastPhase != null)
+                binding.subtitle.announceForAccessibility(
+                    binding.subtitle.contentDescription ?: binding.subtitle.text)
+            lastPhase = phase
+            lastSignIn = signInPending
+        }
+    }
+
+    /** The status line; re-run every 400 ms for the dots of a busy state
+     *  and every second for the uptime. */
+    private fun tick() {
+        val sub = binding.subtitle
+        sub.setTextColor(getColor(R.color.text_dim))
+        sub.contentDescription = null
+        val state = UvpnState.state.value
+        when (phase()) {
+            Phase.NO_PROFILES -> sub.text = "Add a profile to connect"
+            Phase.IDLE -> sub.text = UvpnState.stateDetail.value
+                ?.takeIf { it.isNotEmpty() }?.let { "Not connected  ·  $it" } ?: "Not connected"
+            Phase.DISCONNECTING -> busy("Disconnecting")
+            Phase.CONNECTING -> when {
+                signInPending -> {
+                    sub.text = "Sign-in needed"
+                    sub.setTextColor(getColor(R.color.warn))
+                }
+                state == UvpnVpnService.State.RECONNECTING -> busy("Reconnecting")
+                else -> busy("Connecting")
+            }
+            Phase.CONNECTED -> {
+                val since = UvpnState.info.value?.connectedSinceMs
+                sub.text = if (since == null) "Connected"
+                    else "Connected  ·  " + formatDuration((System.currentTimeMillis() - since) / 1000)
+                ticker.postDelayed({ tick() }, 1000)
+            }
+        }
+    }
+
+    /** "base" plus 1-3 cycling dots; the missing dots are drawn but
+     *  transparent, so the centred text does not shift as they cycle. */
+    private fun busy(base: String) {
+        dots = dots % 3 + 1
+        val s = SpannableString("$base...")
+        s.setSpan(ForegroundColorSpan(Color.TRANSPARENT), base.length + dots, s.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        binding.subtitle.text = s
+        binding.subtitle.contentDescription = "$base…"
+        ticker.postDelayed({ tick() }, 400)
+    }
+
+    private fun setPrimary(label: String, accent: Boolean, enabled: Boolean = true) {
+        val btn = binding.primaryButton
+        btn.text = label
+        btn.isEnabled = enabled
+        if (accent) {
+            btn.backgroundTintList = ColorStateList.valueOf(getColor(R.color.accent))
+            btn.setTextColor(getColor(R.color.on_accent))
+            btn.strokeWidth = 0
+        } else {
+            btn.backgroundTintList = ColorStateList.valueOf(getColor(R.color.neutral_fill))
+            btn.setTextColor(getColor(R.color.text))
+            btn.strokeColor = ColorStateList.valueOf(getColor(R.color.neutral_border))
+            btn.strokeWidth = resources.displayMetrics.density.toInt()
+        }
+        btn.alpha = if (enabled) 1f else 0.45f
+    }
+
+    private fun onPrimary() {
+        when (phase()) {
+            Phase.NO_PROFILES -> profiles()?.showAddMenu(binding.primaryButton)
+            Phase.IDLE -> profile()?.let { requestConnect(it) }
+            Phase.CONNECTING, Phase.CONNECTED -> requestDisconnect()
+            Phase.DISCONNECTING -> {}
+        }
+    }
+
+    private fun profiles() =
+        supportFragmentManager.findFragmentById(R.id.profiles_section) as? ProfilesFragment
+
     // --- public API used by the fragments ---
 
-    fun showConnection() { binding.pager.currentItem = 0 }
+    fun showConnection() { binding.scroll.smoothScrollTo(0, 0) }
 
     fun requestConnect(name: String) {
         val config = store.get(name) ?: run {
@@ -269,6 +425,8 @@ class MainActivity : AppCompatActivity() {
      */
     private fun handleAuthPending(pending: UvpnState.AuthPending) {
         UvpnState.authPending.value = null
+        signInPending = true
+        render()
         val extra = pending.extra
         val secs = pending.timeoutSecs
         when {
@@ -332,6 +490,8 @@ class MainActivity : AppCompatActivity() {
             .setView(box)
             .setPositiveButton("Submit") { _, _ ->
                 UvpnNative.crResponse(edit.text.toString())
+                signInPending = false
+                render()
             }
             .setNegativeButton("Cancel") { _, _ -> requestDisconnect() }
             .show()
@@ -357,6 +517,10 @@ class MainActivity : AppCompatActivity() {
         }
         startForegroundService(i)
         showConnection()
+    }
+
+    private companion object {
+        const val KEY_SIGN_IN = "sign_in_pending"
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
