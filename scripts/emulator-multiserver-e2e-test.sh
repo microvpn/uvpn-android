@@ -134,7 +134,7 @@ until "$ADB" shell dumpsys connectivity 2>/dev/null \
 done
 
 "$ADB" install -r "$APK" >/dev/null
-"$ADB" shell appops set net.uvpn.android ACTIVATE_VPN allow
+"$ADB" shell appops set io.uvpn.android ACTIVATE_VPN allow
 "$ADB" shell input keyevent KEYCODE_WAKEUP || true
 "$ADB" shell wm dismiss-keyguard || true
 "$ADB" logcat -c || true
@@ -163,11 +163,11 @@ mkprofile 1195 nodeC "$CONF_B"
 
 # --- connect profile A --------------------------------------------------- #
 echo "[ms-e2e] Connecting profile A (server 1)..."
-"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
     -a net.uvpn.android.IMPORT --es profile A \
     --es config_b64 "$(base64 -w0 "$CONF_A")" >/dev/null
-"$ADB" shell am start -n net.uvpn.android/.MainActivity >/dev/null
-"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+"$ADB" shell am start -n io.uvpn.android/net.uvpn.android.MainActivity >/dev/null
+"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
     -a net.uvpn.android.CONNECT --es profile A >/dev/null
 
 deadline=$(( $(date +%s) + CONNECT_TIMEOUT ))
@@ -184,10 +184,10 @@ echo "[ms-e2e] Profile A up (10.99.0.2)."
 
 # --- store profile B, then ADD it to the live session -------------------- #
 echo "[ms-e2e] Importing profile B and adding it to the session..."
-"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
     -a net.uvpn.android.IMPORT --es profile B \
     --es config_b64 "$(base64 -w0 "$CONF_B")" >/dev/null
-"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
     -a net.uvpn.android.ADD --es profile B >/dev/null
 
 # reload must reconcile without dropping A, and server 2 must connect
@@ -241,7 +241,7 @@ echo "[ms-e2e] Network behind server 2 reachable (added server, source-NAT off-s
 # first-joined can be dropped without disturbing the rest.
 echo "[ms-e2e] Removing the primary server (profile A) from the session..."
 "$ADB" logcat -c || true
-"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
     -a net.uvpn.android.REMOVE --es profile A >/dev/null
 
 deadline=$(( $(date +%s) + 20 ))
@@ -272,7 +272,7 @@ echo "[ms-e2e] Server 2 still fully reachable after removing the primary."
 
 # --- disconnect (whole session) ----------------------------------------- #
 echo "[ms-e2e] Disconnecting the whole session..."
-"$ADB" shell am broadcast -n net.uvpn.android/.ControlReceiver \
+"$ADB" shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
     -a net.uvpn.android.DISCONNECT >/dev/null
 ok=0; for _ in $(seq 1 20); do
     "$ADB" logcat -d 2>/dev/null | grep -q "engine stopped" && { ok=1; break; }; sleep 1

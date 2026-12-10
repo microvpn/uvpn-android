@@ -11,7 +11,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "net.uvpn.android"
+        applicationId = "io.uvpn.android"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

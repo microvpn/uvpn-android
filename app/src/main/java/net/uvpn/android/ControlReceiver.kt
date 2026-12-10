@@ -15,20 +15,20 @@ import android.util.Log
  * by android.permission.DUMP — held by the adb shell, signature-level for
  * everyone else:
  *
- *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
  *       -a net.uvpn.android.IMPORT --es config_b64 <blob> [--es profile <name>]
- *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
  *       -a net.uvpn.android.CONNECT --es profile <name>
- *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
  *       -a net.uvpn.android.ADD --es profile <name>
- *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
  *       -a net.uvpn.android.REMOVE --es profile <name>
- *   adb shell am broadcast -n net.uvpn.android/.ControlReceiver \
+ *   adb shell am broadcast -n io.uvpn.android/net.uvpn.android.ControlReceiver \
  *       -a net.uvpn.android.DISCONNECT
  *
  * IMPORT only stores the profile (base64 config text, default name
  * "imported"); connect it with CONNECT.  CONNECT requires the VPN consent
- * to exist already (e.g. `appops set net.uvpn.android ACTIVATE_VPN allow`,
+ * to exist already (e.g. `appops set io.uvpn.android ACTIVATE_VPN allow`,
  * or a prior user-approved connect) — a receiver cannot show the consent
  * dialog.
  */
