@@ -94,7 +94,8 @@ device_setup
 ip addr add 172.16.88.1/32 dev lo 2>/dev/null || true
 ip addr add 172.16.99.1/32 dev lo 2>/dev/null || true
 
-# one stock --server; $1=tun $2=lport $3=vpn-net $4=server-cert $5=pushed-route $6=log
+# one stock --server; $1=tun $2=lport $3=vpn-net $4=server-cert $5=pushed-route $6=log,
+# then any further server options
 start_server() {
     "$OPENVPN_BIN" \
         --dev "$1" --dev-type tun \
@@ -106,12 +107,16 @@ start_server() {
         --data-ciphers AES-256-GCM \
         --push "route $5 255.255.255.0" \
         --keepalive 2 20 --disable-dco --verb 3 \
+        "${@:7}" \
         >>"$6" 2>&1 &
 }
 
 echo "[ms-e2e] Starting two --server instances (1194 nodeB / 1195 nodeC)..."
 start_server tun0 1194 10.99.0.0 nodeB 172.16.88.0 "$S1_LOG"; S1_PID=$!
-start_server tun1 1195 10.98.0.0 nodeC 172.16.99.0 "$S2_LOG"; S2_PID=$!
+# server 2 has a DNS server for one domain only, which Android cannot use
+start_server tun1 1195 10.98.0.0 nodeC 172.16.99.0 "$S2_LOG" \
+    --push "dns server 1 address 10.98.0.53" \
+    --push "dns server 1 resolve-domains corp.example"; S2_PID=$!
 
 if on_emulator; then
     echo "[ms-e2e] Booting emulator (headless, KVM)..."
@@ -223,6 +228,13 @@ done
 "$ADB" logcat -d | grep "tun re-established" | grep -q "10.99.0.2" \
     || { echo "[ms-e2e] ERROR: re-established tun dropped server 1 address"; exit 1; }
 echo "[ms-e2e] Tun re-established with BOTH addresses (10.99.0.2 + 10.98.0.2)."
+
+# server 2's domain-scoped DNS server is logged and left out of the device
+"$ADB" logcat -d | grep -q "ignoring DNS server 10.98.0.53 for corp.example" \
+    || { echo "[ms-e2e] ERROR: the domain-scoped DNS server was not reported as ignored"; exit 1; }
+"$ADB" logcat -d | grep "tun re-established" | grep -q "10.98.0.53" \
+    && { echo "[ms-e2e] ERROR: the domain-scoped DNS server reached the device"; exit 1; } || true
+echo "[ms-e2e] Domain-scoped DNS server (10.98.0.53, corp.example) ignored and logged."
 
 # --- data plane to BOTH servers ----------------------------------------- #
 # The tun carries the engine's placeholder address (a servers-only session
