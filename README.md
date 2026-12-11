@@ -1,0 +1,87 @@
+# uvpn-android
+
+> [!WARNING]
+> uvpn-android is under active development and **not yet ready for
+> production use**.
+
+uvpn-android is an OpenVPN-compatible VPN client for Android, built on
+[uvpn](https://github.com/microvpn/uvpn) for the control channel and
+[libdco](https://github.com/microvpn/libdco)'s userspace data plane. Both are
+C and compiled into the app from their own repositories, so the app runs the
+same code as the Linux daemon and its test suite. The app layer is Kotlin with
+a thin JNI bridge; OpenSSL is linked statically.
+
+## Features
+
+- Imports existing OpenVPN-compatible `.ovpn` profiles, with inline
+  credentials and username/password authentication.
+- **Several servers in one session**: profiles can be joined into one tunnel,
+  each server with its own credentials, status and traffic counters.
+- **Mesh** profiles, alongside servers in the same session.
+- **Post-quantum key exchange by default** (TLS 1.3 hybrid ML-KEM). For a
+  server whose OpenSSL is older than 3.5, a profile's "Allow non-PQC
+  handshake" option adds X25519; a server that supports ML-KEM still uses it.
+- Pushed routes, `redirect-gateway` and DNS servers; DNS servers pushed for
+  specific domains only are not supported, and are ignored and logged.
+- A single dark screen with live traffic, and a Quick Settings tile.
+- Android 7.0 (API 24) or later.
+
+Not supported yet: TCP, servers without tls-crypt, ciphers other than
+AES-256-GCM, net30 topology, compression, proxies, and more than one mesh per
+session.
+
+## Building
+
+Check out uvpn and libdco next to this repository; the build takes their
+sources from `../uvpn` and `../libdco`:
+
+```sh
+git clone https://github.com/microvpn/libdco.git
+git clone https://github.com/microvpn/uvpn.git
+git clone https://github.com/microvpn/uvpn-android.git
+cd uvpn-android
+```
+
+Build their `main` branches together: the three repositories move in step.
+
+Needs the Android SDK (platform 36, build-tools 36), NDK 27 and CMake 3.22
+(all via `sdkmanager`), JDK 17 or later, and Gradle 9.1 or later installed
+system-wide (no wrapper is shipped).
+
+```sh
+# once: static OpenSSL for every ABI, into prebuilt/ (the tarball is
+# checked against a pinned SHA-256)
+ANDROID_NDK_HOME=~/Android/Sdk/ndk/<version> bash scripts/build-openssl-android.sh
+
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties
+gradle assembleDebug     # -> app/build/outputs/apk/debug/app-debug.apk
+```
+
+`gradle bundleRelease` builds a release bundle, signed with the upload key
+named in `~/.config/uvpn/upload.properties` (`storeFile`, `storePassword`,
+`keyAlias`, `keyPassword`) when that file exists, unsigned otherwise.
+
+## Testing
+
+The end-to-end tests run unprivileged: a headless emulator and stock
+OpenVPN-compatible servers (release 2.7.0 or later) share one root-mapped
+user namespace. They need `/dev/kvm` and the
+`system-images;android-35;google_apis;x86_64` image.
+
+```sh
+bash scripts/emulator-e2e-test.sh              # one server: auth, routes, DNS, ping, disconnect
+bash scripts/emulator-multiserver-e2e-test.sh  # two servers in one session
+bash scripts/emulator-mesh-e2e-test.sh         # a mesh profile
+bash scripts/ci.sh                             # build + e2e (SKIP_EMULATOR=1 to only build)
+```
+
+With `UVPN_DEVICE=<adb serial>` the same scripts drive a real phone instead.
+The servers stay in the namespace and the phone reaches them over its Wi-Fi
+network (`UVPN_HOST_ADDR` overrides the host's address). The phone must be
+awake and unlocked, and its VPN slot is taken over.
+
+## License
+
+uvpn-android is developed and owned by Clavenza Srl and licensed under the
+[Mozilla Public License 2.0](COPYING) (see [LICENSING.md](LICENSING.md)).
+Contributions are accepted under the [Contributor License Agreement](CLA.md).
