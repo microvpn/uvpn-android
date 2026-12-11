@@ -13,6 +13,9 @@ data class ProfileOptions(
     val redirectV4: Boolean = false,
     /** route all IPv6 traffic through this profile (redirect-gateway ipv6) */
     val redirectV6: Boolean = false,
+    /** also offer a classical key exchange to this profile's server, for one
+     *  without ML-KEM (OpenSSL < 3.5): [NON_PQC_TLS_GROUPS] */
+    val allowNonPqc: Boolean = false,
 ) {
     /** The uvpn config directive(s) that make these options effective, or ""
      *  when nothing is enabled.  Mirrors the OpenVPN-compatible redirect-gateway flag
@@ -24,6 +27,13 @@ data class ProfileOptions(
         else -> ""
     }
 }
+
+/** The core's default key-exchange groups: the hybrid ML-KEM ones. */
+const val PQ_TLS_GROUPS = "X25519MLKEM768:SecP384r1MLKEM1024"
+
+/** The key-exchange groups a profile with [ProfileOptions.allowNonPqc] offers:
+ *  the hybrid ML-KEM ones first, so a server that has one still uses it. */
+const val NON_PQC_TLS_GROUPS = "$PQ_TLS_GROUPS:X25519"
 
 /** True if the config text already carries a redirect-gateway directive, so
  *  a profile-option one is not injected on top of it. */
@@ -52,7 +62,7 @@ class ProfileStore(context: Context) {
 
     fun delete(name: String) {
         prefs.edit().remove(name).apply()
-        meta.edit().remove("$name/redirectV4").remove("$name/redirectV6").apply()
+        removeOptions(name)
         if (lastUsed == name) lastUsed = null
     }
 
@@ -60,7 +70,7 @@ class ProfileStore(context: Context) {
         get(from)?.let { put(to, it); }
         prefs.edit().remove(from).apply()
         setOptions(to, options(from))
-        meta.edit().remove("$from/redirectV4").remove("$from/redirectV6").apply()
+        removeOptions(from)
         if (lastUsed == from) lastUsed = to
     }
 
@@ -69,11 +79,18 @@ class ProfileStore(context: Context) {
     fun options(name: String) = ProfileOptions(
         meta.getBoolean("$name/redirectV4", false),
         meta.getBoolean("$name/redirectV6", false),
+        meta.getBoolean("$name/allowNonPqc", false),
     )
 
     fun setOptions(name: String, o: ProfileOptions) = meta.edit()
         .putBoolean("$name/redirectV4", o.redirectV4)
         .putBoolean("$name/redirectV6", o.redirectV6)
+        .putBoolean("$name/allowNonPqc", o.allowNonPqc)
+        .apply()
+
+    private fun removeOptions(name: String) = meta.edit()
+        .remove("$name/redirectV4").remove("$name/redirectV6")
+        .remove("$name/allowNonPqc")
         .apply()
 
     /** The profile used for the most recent connect — also what an

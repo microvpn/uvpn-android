@@ -7,6 +7,8 @@
     <string name="options_title">Profile options</string>
     <string name="options_redirect_v4">Route all IPv4 traffic through this profile</string>
     <string name="options_redirect_v6">Route all IPv6 traffic through this profile</string>
+    <string name="options_non_pqc">Allow non-PQC handshake</string>
+    <string name="options_non_pqc_hint">For a server without post-quantum key exchange (OpenSSL older than 3.5). A server that has it still uses it.</string>
     <string name="options_reconnect_note">Reconnect to apply the new options</string>
     <string name="save">Save</string>
 

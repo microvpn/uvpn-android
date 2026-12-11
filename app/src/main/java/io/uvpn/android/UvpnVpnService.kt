@@ -172,7 +172,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 // append to this list).
                 val name = profileName ?: "profile"
                 active.clear()
-                active.add(ConfigMerge.ActiveProfile(name, config))
+                active.add(sessionMember(name, config))
                 creds.clear()
                 typed?.let { creds[name] = it }
                 startForeground(1, buildNotification(getString(R.string.connecting_ellipsis)))
@@ -199,7 +199,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 }
                 profileName = store.lastUsed
                 active.clear()
-                active.add(ConfigMerge.ActiveProfile(profileName ?: "profile", config))
+                active.add(sessionMember(profileName ?: "profile", config))
                 creds.clear()
                 startForeground(1, buildNotification(getString(R.string.notif_connecting_always_on)))
                 connect()
@@ -363,7 +363,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
         if (!engineRunning && !restarting()) { // nothing running: a plain connect
             active.clear()
-            active.add(ConfigMerge.ActiveProfile(name, cfg))
+            active.add(sessionMember(name, cfg))
             creds.clear()
             profileName = name
             startForeground(1, buildNotification(getString(R.string.connecting_ellipsis)))
@@ -403,7 +403,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
 
         val before = ConfigMerge.base(active, creds)?.name
-        val p = ConfigMerge.ActiveProfile(name, cfg)
+        val p = sessionMember(name, cfg)
         active.add(p)
         val restart = ConfigMerge.base(active, creds)?.name != before
         applyChange(restart, if (restart) "uvpn: adding $name to the session, which restarts"
@@ -417,6 +417,10 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
      * and the redirect-gateway in the text of each joined server (a block
      * cannot carry one).  The base's own redirect-gateway, if any, rules.
      */
+    /** @name as a session member, with its options as they are now. */
+    private fun sessionMember(name: String, config: String) = ConfigMerge.ActiveProfile(
+        name, config, ProfileStore(this).options(name).allowNonPqc)
+
     private fun mergedRedirectDirectives(): String {
         val base = ConfigMerge.base(active, creds)
         if (base != null && hasRedirectGateway(base.config)) return ""

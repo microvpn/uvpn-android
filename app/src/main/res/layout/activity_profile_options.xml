@@ -37,6 +37,25 @@
         android:minHeight="48dp"
         android:text="@string/options_redirect_v6" />
 
+    <com.google.android.material.checkbox.MaterialCheckBox
+        android:id="@+id/options_non_pqc"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginTop="12dp"
+        android:minHeight="48dp"
+        android:text="@string/options_non_pqc" />
+
+    <TextView
+        android:id="@+id/options_non_pqc_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="56dp"
+        android:layout_marginEnd="16dp"
+        android:textColor="@color/text_dim"
+        android:text="@string/options_non_pqc_hint" />
+
     <View
         android:layout_width="match_parent"
         android:layout_height="0dp"

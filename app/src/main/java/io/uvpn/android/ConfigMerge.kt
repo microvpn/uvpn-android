@@ -26,7 +26,10 @@ import java.io.File
  */
 object ConfigMerge {
 
-    data class ActiveProfile(val name: String, val config: String)
+    /** A session member: its config text and its "Allow non-PQC handshake"
+     *  option, both as they were when it joined. */
+    data class ActiveProfile(val name: String, val config: String,
+                             val nonPqc: Boolean = false)
 
     /** Config text plus the per-profile files written (for cleanup). */
     data class Result(val config: String, val credFiles: List<File>)
@@ -277,6 +280,11 @@ object ConfigMerge {
         if (directives(p.config, "remote-cert-tls").any { tokens(it).getOrNull(1) == "server" })
             sb.append("remote-cert-tls server\n")
         if (hasDirective(p.config, "remote-random")) sb.append("remote-random\n")
+        // always its own groups, as a block would else take a base's
+        val groups = directives(p.config, "tls-groups").lastOrNull()
+            ?.let { tokens(it).getOrNull(1) }
+            ?: if (p.nonPqc) NON_PQC_TLS_GROUPS else PQ_TLS_GROUPS
+        sb.append("tls-groups $groups\n")
 
         for (tag in listOf("cert", "key", "ca")) {
             val body = inlineBlock(p.config, tag)
@@ -322,7 +330,10 @@ object ConfigMerge {
      * a bare `auth-user-pass`), else a bare header with the first profile's
      * session-wide options; then @extraGlobal (session-wide directives, e.g.
      * the route-all options); then a `<pull>` block per other profile.
-     * @creds holds the prompted credentials by profile name.
+     * @creds holds the prompted credentials by profile name.  A profile's
+     * [ActiveProfile.nonPqc] lets its server use a classical key exchange: in
+     * its block, or at the top for a base that is no mesh (a global
+     * tls-groups would weaken the mesh peers too).
      */
     fun buildConfig(
         active: List<ActiveProfile>,
@@ -345,6 +356,9 @@ object ConfigMerge {
                 if (credentialSafe(u) && credentialSafe(pw) && promptsForCredentials(base.config))
                     sb.append("<auth-user-pass>\n$u\n$pw\n</auth-user-pass>\n")
             }
+            if (base.nonPqc && !isMesh(base.config) &&
+                !hasDirective(base.config, "tls-groups"))
+                sb.append("tls-groups $NON_PQC_TLS_GROUPS\n")
         } else {
             for (o in SESSION_OPTIONS)
                 directives(active.first().config, o).lastOrNull()?.let { sb.append(it).append("\n") }
