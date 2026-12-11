@@ -27,7 +27,9 @@ object UvpnNative {
         fun onRouteAdd(dst: String, prefixLen: Int)
         fun onAddrDel(addr: String, prefixLen: Int)
         fun onRouteDel(dst: String, prefixLen: Int)
-        fun onDnsAdd(addr: String)
+        /** A pushed DNS server, for the space-separated [domains], or for
+         *  all names when [domains] is empty. */
+        fun onDnsAdd(addr: String, domains: String)
         fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean)
         fun onConfigured()
         /** One server's pushed config (space-separated tokens), so the UI can
@@ -147,8 +149,8 @@ object UvpnNative {
     }
 
     @JvmStatic
-    fun onDnsAdd(addr: String) = guard("onDnsAdd") {
-        listener?.onDnsAdd(addr)
+    fun onDnsAdd(addr: String, domains: String) = guard("onDnsAdd") {
+        listener?.onDnsAdd(addr, domains)
     }
 
     @JvmStatic

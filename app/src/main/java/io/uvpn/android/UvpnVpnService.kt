@@ -69,6 +69,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private val addrs = mutableListOf<Pair<String, Int>>()
     private val routes = mutableListOf<Pair<String, Int>>()
     private val dnsServers = mutableListOf<String>()
+    /** Pushed DNS servers for some domains only: not used, as a VpnService
+     *  has no per-domain resolvers; kept out of the servers' details. */
+    private val scopedDns = mutableSetOf<String>()
     private var redirectGw4 = false
     private var redirectGw6 = false
     private var established = false
@@ -245,6 +248,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     /** Start the engine on @config, a session config from [sessionConfig]. */
     private fun startEngine(config: String) {
         addrs.clear(); routes.clear(); dnsServers.clear()
+        synchronized(scopedDns) { scopedDns.clear() }
         tunAddr4 = null; tunAddr6 = null
         redirectGw4 = false; redirectGw6 = false
         established = false
@@ -590,7 +594,13 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         synchronized(routes) { routes.remove(dst to prefixLen) }
     }
 
-    override fun onDnsAdd(addr: String) {
+    override fun onDnsAdd(addr: String, domains: String) {
+        if (domains.isNotBlank()) {
+            synchronized(scopedDns) { scopedDns.add(addr) }
+            log("uvpn: ignoring DNS server $addr for $domains: domain-scoped DNS is not supported")
+            return
+        }
+        synchronized(scopedDns) { scopedDns.remove(addr) }
         synchronized(dnsServers) { dnsServers.add(addr) }
     }
 
@@ -613,8 +623,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     override fun onServerInfo(server: String, addr: String, routes: String, dns: String) {
         fun toks(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         // Keyed by the server label, as the peer reports are.
+        val usedDns = synchronized(scopedDns) { toks(dns).filter { it !in scopedDns } }
         serverInfo[server] = UvpnState.ServerInfo(
-            server, profileForServer(server) ?: server, toks(addr), toks(routes), toks(dns))
+            server, profileForServer(server) ?: server, toks(addr), toks(routes), usedDns)
     }
 
     /** The active profile one of whose remotes is @server, or null.  The

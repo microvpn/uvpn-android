@@ -242,7 +242,7 @@ static int cb_route_add(const char *ifname, const char *dst, int prefix,
 	return 0;
 }
 
-static void cb_dns_add(const char *addr)
+static void cb_dns_add(const char *addr, const char *domains)
 {
 	JNIEnv *env = jni_env();
 
@@ -250,12 +250,17 @@ static void cb_dns_add(const char *addr)
 		return;
 
 	jstring jaddr = new_jstring(env, addr);
+	jstring jdomains = new_jstring(env, domains);
 
-	if (jaddr) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_dns_add, jaddr);
+	if (jaddr && jdomains) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_dns_add, jaddr,
+					     jdomains);
 		jni_check(env, "onDnsAdd");
-		(*env)->DeleteLocalRef(env, jaddr);
 	}
+	if (jaddr)
+		(*env)->DeleteLocalRef(env, jaddr);
+	if (jdomains)
+		(*env)->DeleteLocalRef(env, jdomains);
 }
 
 static void cb_redirect_gateway(const char *ifname, bool ipv4, bool ipv6)
@@ -627,7 +632,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 	g_on_route_del = (*env)->GetStaticMethodID(env, g_cls, "onRouteDel",
 						   "(Ljava/lang/String;I)V");
 	g_on_dns_add = (*env)->GetStaticMethodID(env, g_cls, "onDnsAdd",
-						 "(Ljava/lang/String;)V");
+						 "(Ljava/lang/String;Ljava/lang/String;)V");
 	g_on_redirect_gw = (*env)->GetStaticMethodID(
 		env, g_cls, "onRedirectGateway", "(ZZ)V");
 	g_on_configured = (*env)->GetStaticMethodID(env, g_cls, "onConfigured",
