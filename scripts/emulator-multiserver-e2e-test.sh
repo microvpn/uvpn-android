@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # emulator-multiserver-e2e-test.sh — uvpn-android "add a server live" e2e
 #
-# Boots the Android emulator and TWO stock OpenVPN --server instances in one
+# Boots the Android emulator and TWO stock OpenVPN-compatible --server instances in one
 # root-mapped user namespace (slirp maps 10.0.2.2 to the namespace loopback,
 # where both servers listen on 1194 and 1195).  The app connects profile A
 # (server 1), then ADDS profile B (server 2) to the SAME live session via the
@@ -75,7 +75,7 @@ trap cleanup EXIT
 
 [ -f "$APK" ] || { echo "[ms-e2e] ERROR: $APK missing (gradle assembleDebug)"; exit 1; }
 [ -x "$EMULATOR" ] || { echo "[ms-e2e] ERROR: emulator not installed"; exit 1; }
-[ -n "$OPENVPN_BIN" ] || { echo "[ms-e2e] ERROR: no stock OpenVPN >= 2.7.0"; exit 1; }
+[ -n "$OPENVPN_BIN" ] || { echo "[ms-e2e] ERROR: no stock OpenVPN-compatible server >= 2.7.0"; exit 1; }
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "[ms-e2e] ERROR: /dev/kvm not usable"; exit 1; }
 [ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
 

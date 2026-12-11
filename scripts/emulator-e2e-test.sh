@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # emulator-e2e-test.sh — uvpn-android end-to-end test, fully unprivileged
 #
-# Runs the Android emulator AND a stock OpenVPN --server inside one
+# Runs the Android emulator AND a stock OpenVPN-compatible --server inside one
 # root-mapped user namespace: the emulator's usermode (slirp) networking
 # maps 10.0.2.2 to this namespace's loopback, where the server listens —
 # so the server gets a real tun (namespace-local CAP_NET_ADMIN), the app
@@ -16,7 +16,7 @@
 # log (logcat) for the managed-tun milestones.
 #
 # Requires: SDK + NDK + emulator + android-35/google_apis/x86_64 image,
-# /dev/kvm access, a stock OpenVPN >= 2.7.0 (test/lib-openvpn.sh rules),
+# /dev/kvm access, a stock OpenVPN-compatible server >= 2.7.0 (test/lib-openvpn.sh rules),
 # uvpn's test certs, and the built app-debug.apk.
 #
 # Usage:  bash scripts/emulator-e2e-test.sh
@@ -92,7 +92,7 @@ trap cleanup EXIT
 # --- prereqs --------------------------------------------------------- #
 [ -f "$APK" ] || { echo "[emu-e2e] ERROR: $APK missing (gradle assembleDebug)"; exit 1; }
 [ -x "$EMULATOR" ] || { echo "[emu-e2e] ERROR: emulator not installed"; exit 1; }
-[ -n "$OPENVPN_BIN" ] || { echo "[emu-e2e] ERROR: no stock OpenVPN >= 2.7.0"; exit 1; }
+[ -n "$OPENVPN_BIN" ] || { echo "[emu-e2e] ERROR: no stock OpenVPN-compatible server >= 2.7.0"; exit 1; }
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "[emu-e2e] ERROR: /dev/kvm not usable"; exit 1; }
 [ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
 
@@ -111,7 +111,7 @@ cat > "$VERIFY" <<'VEOF'
 VEOF
 chmod +x "$VERIFY"
 
-# --- stock OpenVPN server on the namespace loopback ------------------ #
+# --- stock OpenVPN-compatible server on the namespace loopback ------------------ #
 echo "[emu-e2e] Starting $("$OPENVPN_BIN" --version | head -1 | awk '{print $1, $2}') --server on :1194 (userns)..."
 "$OPENVPN_BIN" \
     --dev tun0 --dev-type tun \

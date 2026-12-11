@@ -15,7 +15,7 @@ data class ProfileOptions(
     val redirectV6: Boolean = false,
 ) {
     /** The uvpn config directive(s) that make these options effective, or ""
-     *  when nothing is enabled.  Mirrors OpenVPN's redirect-gateway flag
+     *  when nothing is enabled.  Mirrors the OpenVPN-compatible redirect-gateway flag
      *  semantics (IPv4 by default; "ipv6" adds IPv6; "!ipv4" drops IPv4). */
     fun toDirectives(): String = when {
         redirectV4 && redirectV6 -> "redirect-gateway ipv6\n"
@@ -33,7 +33,7 @@ fun hasRedirectGateway(config: String): Boolean =
             it == "redirect-gateway-ipv6" || it.startsWith("redirect-gateway-ipv6 ") }
 
 /**
- * Named OpenVPN profiles, persisted in SharedPreferences.  A profile is
+ * Named OpenVPN-compatible profiles, persisted in SharedPreferences.  A profile is
  * the raw .ovpn/config text — uvpn's lenient stock-config parser accepts
  * stock files unmodified (unknown options are skipped, inline blocks
  * supported), so no transformation happens on import.

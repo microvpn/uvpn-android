@@ -12,7 +12,7 @@ import java.io.File
  * fire ON THE NATIVE THREAD; [listener] (the running [UvpnVpnService])
  * reacts: protect() transport sockets, collect address/route, establish()
  * the VPN interface and hand the fd back via [attachTunFd].  [stop] asks
- * the engine to exit cleanly (peers get the OpenVPN EXIT notify).
+ * the engine to exit cleanly (peers get the OpenVPN-compatible EXIT notify).
  */
 object UvpnNative {
 

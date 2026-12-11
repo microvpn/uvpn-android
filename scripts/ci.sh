@@ -8,7 +8,7 @@
 # Prereqs: ANDROID_HOME (SDK with platform 35, NDK 27, CMake 3.22),
 # a system-wide Gradle 9.1+ (no wrapper is shipped), JAVA_HOME (JDK 17+,
 # incl. 25), OpenSSL prebuilts (scripts/build-openssl-android.sh),
-# sibling uvpn/libdco checkouts, stock OpenVPN >= 2.7 for the e2e, and
+# sibling uvpn/libdco checkouts, a stock OpenVPN-compatible server (>= 2.7) for the e2e, and
 # for the mesh e2e the Linux builds of both (../uvpn/build/uvpn,
 # ../libdco/build) plus python3.
 #

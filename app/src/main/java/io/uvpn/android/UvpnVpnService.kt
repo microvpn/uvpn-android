@@ -30,7 +30,7 @@ import java.io.File
  *    Builder -> establish() -> the detached fd is attached to the RUNNING
  *    engine
  *  - disconnect = ask the engine to exit cleanly (the peer gets the
- *    OpenVPN EXIT notify)
+ *    OpenVPN-compatible EXIT notify)
  *
  * All UI-facing state (connection state, traffic counters, connection
  * info, log) is published through [UvpnState]; the service holds only the

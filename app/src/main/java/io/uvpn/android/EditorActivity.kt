@@ -8,7 +8,7 @@ import io.uvpn.android.databinding.ActivityEditorBinding
 
 /**
  * Full-screen config editor: create a new profile or edit an existing one.
- * The body is raw OpenVPN-style config text — uvpn's lenient parser takes
+ * The body is raw OpenVPN-compatible config text — uvpn's lenient parser takes
  * stock .ovpn content (inline <ca>/<cert>/<key>/<tls-crypt> blocks
  * included) unmodified.
  */
