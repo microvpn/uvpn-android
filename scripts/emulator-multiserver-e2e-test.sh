@@ -113,8 +113,11 @@ start_server() {
 
 echo "[ms-e2e] Starting two --server instances (1194 nodeB / 1195 nodeC)..."
 start_server tun0 1194 10.99.0.0 nodeB 172.16.88.0 "$S1_LOG"; S1_PID=$!
-# server 2 has a DNS server for one domain only, which Android cannot use
+# server 2 has a DNS server for one domain only, which Android cannot use,
+# and no post-quantum key exchange (as with OpenSSL < 3.5): profile B allows
+# a classical one
 start_server tun1 1195 10.98.0.0 nodeC 172.16.99.0 "$S2_LOG" \
+    --tls-groups X25519 \
     --push "dns server 1 address 10.98.0.53" \
     --push "dns server 1 resolve-domains corp.example"; S2_PID=$!
 
@@ -198,7 +201,7 @@ echo "[ms-e2e] Profile A up (10.99.0.2)."
 # --- store profile B, then ADD it to the live session -------------------- #
 echo "[ms-e2e] Importing profile B and adding it to the session..."
 "$ADB" shell am broadcast -n io.uvpn.android/.ControlReceiver \
-    -a io.uvpn.android.IMPORT --es profile B \
+    -a io.uvpn.android.IMPORT --es profile B --ez allow_non_pqc true \
     --es config_b64 "$(base64 -w0 "$CONF_B")" >/dev/null
 "$ADB" shell am broadcast -n io.uvpn.android/.ControlReceiver \
     -a io.uvpn.android.ADD --es profile B >/dev/null
@@ -210,6 +213,16 @@ while ! grep -q "Peer Connection Initiated" "$S2_LOG" 2>/dev/null; do
     sleep 2
 done
 echo "[ms-e2e] Server 2 connected."
+
+# B's server, and only it, runs on the classical X25519, with a warning
+deadline=$(( $(date +%s) + 10 ))
+until "$ADB" logcat -d 2>/dev/null | grep -qi ":1195: WARNING: key exchange x25519, no post-quantum"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: no classical-key-exchange warning for server 2"; exit 1; }
+    sleep 1
+done
+"$ADB" logcat -d | grep -qi ":1194: WARNING: key exchange" \
+    && { echo "[ms-e2e] ERROR: server 1 lost its post-quantum key exchange"; exit 1; } || true
+echo "[ms-e2e] Server 2 (no ML-KEM) reached with \"Allow non-PQC handshake\"; server 1 stays post-quantum."
 
 "$ADB" logcat -d | grep -q "reload: reconciling topology" \
     || { echo "[ms-e2e] ERROR: reload did not run"; exit 1; }

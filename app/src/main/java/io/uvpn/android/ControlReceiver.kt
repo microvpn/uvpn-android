@@ -16,7 +16,8 @@ import android.util.Log
  * everyone else:
  *
  *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
- *       -a io.uvpn.android.IMPORT --es config_b64 <blob> [--es profile <name>]
+ *       -a io.uvpn.android.IMPORT --es config_b64 <blob> [--es profile <name>] \
+ *       [--ez allow_non_pqc true|false]
  *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
  *       -a io.uvpn.android.CONNECT --es profile <name>
  *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
@@ -36,6 +37,8 @@ class ControlReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_IMPORT = "io.uvpn.android.IMPORT"
+        /** IMPORT: set the profile's "Allow non-PQC handshake" option */
+        const val EXTRA_ALLOW_NON_PQC = "allow_non_pqc"
         const val EXTRA_CONFIG_B64 = "config_b64"
         private const val TAG = "UvpnControl"
     }
@@ -98,7 +101,11 @@ class ControlReceiver : BroadcastReceiver() {
             ?.trim()?.takeIf { it.isNotEmpty() } ?: "imported"
         val check = ProfileCheck.check(context, text)
         ProfileCheck.errors(check).forEach { Log.w(TAG, "import: $name: $it") }
-        ProfileStore(context).put(name, text)
+        val store = ProfileStore(context)
+        store.put(name, text)
+        if (intent.hasExtra(EXTRA_ALLOW_NON_PQC))
+            store.setOptions(name, store.options(name).copy(
+                allowNonPqc = intent.getBooleanExtra(EXTRA_ALLOW_NON_PQC, false)))
         UvpnState.selectedProfile.postValue(name)
         Log.i(TAG, "import: stored profile \"$name\"" + if (check.ok) "" else " (invalid)")
     }
