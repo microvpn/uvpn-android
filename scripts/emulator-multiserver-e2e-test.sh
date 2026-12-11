@@ -217,10 +217,10 @@ done
 echo "[ms-e2e] Tun re-established with BOTH addresses (10.99.0.2 + 10.98.0.2)."
 
 # --- data plane to BOTH servers ----------------------------------------- #
-# The tun carries a single FIXED placeholder source address; every server's
-# traffic is source-NAT'd from it to that server's own assigned address
-# (dco_peer_set_snat), so both servers (and their behind-networks) are
-# reachable and all servers are symmetric.
+# The tun carries the engine's placeholder address (a servers-only session
+# has no static one); every server's traffic is source-NAT'd from it to that
+# server's own assigned address (dco_peer_set_snat), so both servers (and
+# their behind-networks) are reachable and all servers are symmetric.
 dp_ping() { "$ADB" shell "ping -c3 -W2 $1" >/dev/null 2>&1; }
 
 dp_ping 10.99.0.1 \
@@ -237,8 +237,8 @@ dp_ping 172.16.99.1 \
 echo "[ms-e2e] Network behind server 2 reachable (added server, source-NAT off-subnet)."
 
 # --- remove the PRIMARY server (A) live; B must survive ----------------- #
-# The fixed-placeholder source-NAT makes all servers symmetric, so even the
-# first-joined can be dropped without disturbing the rest.
+# Every server is a <pull> block under a bare header, so even the
+# first-joined can be dropped live without disturbing the rest.
 echo "[ms-e2e] Removing the primary server (profile A) from the session..."
 "$ADB" logcat -c || true
 "$ADB" shell am broadcast -n io.uvpn.android/.ControlReceiver \

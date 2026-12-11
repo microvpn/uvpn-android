@@ -8,7 +8,9 @@
 # Prereqs: ANDROID_HOME (SDK with platform 35, NDK 27, CMake 3.22),
 # a system-wide Gradle 9.1+ (no wrapper is shipped), JAVA_HOME (JDK 17+,
 # incl. 25), OpenSSL prebuilts (scripts/build-openssl-android.sh),
-# sibling uvpn/libdco checkouts, stock OpenVPN >= 2.7 for the e2e.
+# sibling uvpn/libdco checkouts, stock OpenVPN >= 2.7 for the e2e, and
+# for the mesh e2e the Linux builds of both (../uvpn/build/uvpn,
+# ../libdco/build) plus python3.
 #
 # Usage:  bash scripts/ci.sh
 
@@ -37,3 +39,10 @@ fi
 
 echo "[ci] Running emulator end-to-end test..."
 bash scripts/emulator-e2e-test.sh
+
+# one emulator at a time: the tests share the AVD
+echo "[ci] Running emulator multi-server end-to-end test..."
+bash scripts/emulator-multiserver-e2e-test.sh
+
+echo "[ci] Running emulator mesh + servers end-to-end test..."
+bash scripts/emulator-mesh-e2e-test.sh
