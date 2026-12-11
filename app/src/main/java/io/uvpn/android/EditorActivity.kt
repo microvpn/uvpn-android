@@ -70,11 +70,13 @@ class EditorActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.name_required, Toast.LENGTH_SHORT).show()
             return
         }
-        val prev = originalName
-        if (prev != null && prev != name) store.delete(prev)
-        store.put(name, body)
-        UvpnState.selectedProfile.postValue(name)
-        Toast.makeText(this, R.string.saved, Toast.LENGTH_SHORT).show()
-        finish()
+        ProfileCheck.checkThen(this, body, R.string.save_anyway) {
+            val prev = originalName
+            if (prev != null && prev != name) store.delete(prev)
+            store.put(name, body)
+            UvpnState.selectedProfile.postValue(name)
+            Toast.makeText(this, R.string.saved, Toast.LENGTH_SHORT).show()
+            finish()
+        }
     }
 }

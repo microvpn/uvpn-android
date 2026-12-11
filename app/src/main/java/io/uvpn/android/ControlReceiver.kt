@@ -96,8 +96,10 @@ class ControlReceiver : BroadcastReceiver() {
         }
         val name = intent.getStringExtra(UvpnVpnService.EXTRA_PROFILE)
             ?.trim()?.takeIf { it.isNotEmpty() } ?: "imported"
+        val check = ProfileCheck.check(context, text)
+        ProfileCheck.errors(check).forEach { Log.w(TAG, "import: $name: $it") }
         ProfileStore(context).put(name, text)
         UvpnState.selectedProfile.postValue(name)
-        Log.i(TAG, "import: stored profile \"$name\"")
+        Log.i(TAG, "import: stored profile \"$name\"" + if (check.ok) "" else " (invalid)")
     }
 }

@@ -222,10 +222,12 @@ class ProfilesFragment : Fragment() {
         if (text.isNullOrBlank()) {
             toast(getString(R.string.file_unreadable)); return
         }
-        promptName(displayName(uri)) { name ->
-            store.put(name, text)
-            UvpnState.selectedProfile.value = name
-            refresh()
+        ProfileCheck.checkThen(requireActivity(), text, R.string.import_anyway) {
+            promptName(displayName(uri)) { name ->
+                store.put(name, text)
+                UvpnState.selectedProfile.value = name
+                refresh()
+            }
         }
     }
 
