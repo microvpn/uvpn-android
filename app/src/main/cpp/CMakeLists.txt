@@ -27,16 +27,13 @@ if(NOT EXISTS "${OPENSSL_DIR}/lib/libcrypto.a")
     message(FATAL_ERROR "OpenSSL for ${ANDROID_ABI} not found — run scripts/build-openssl-android.sh")
 endif()
 
-# version.h (meson's vcs_tag() equivalent)
-execute_process(
-    COMMAND git -C "${UVPN_ROOT}" describe --always --dirty
-    OUTPUT_VARIABLE UVPN_GIT_ID OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET)
-if(NOT UVPN_GIT_ID)
-    set(UVPN_GIT_ID "unknown")
-endif()
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gen/version.h"
-     "#define UVPN_GIT \"${UVPN_GIT_ID}\"\n")
+# version.h: the uvpn checkout's git id, refreshed on every build
+set(UVPN_VERSION_H "${CMAKE_CURRENT_BINARY_DIR}/gen/version.h")
+add_custom_target(uvpn_version
+    COMMAND ${CMAKE_COMMAND} -DUVPN_ROOT=${UVPN_ROOT} -DOUT=${UVPN_VERSION_H}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/version.cmake
+    BYPRODUCTS ${UVPN_VERSION_H}
+    VERBATIM)
 
 add_library(uvpn SHARED
     jni_bridge.c
@@ -52,6 +49,8 @@ add_library(uvpn SHARED
     ${UVPN_ROOT}/src/rawkey.c
     ${UVPN_ROOT}/src/session.c
     ${UVPN_ROOT}/src/log.c)
+
+add_dependencies(uvpn uvpn_version)
 
 target_include_directories(uvpn PRIVATE
     ${UVPN_ROOT}/src
