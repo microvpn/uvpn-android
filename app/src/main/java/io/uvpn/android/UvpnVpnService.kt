@@ -25,9 +25,10 @@ import java.io.File
  *
  *  - the native engine starts in managed-tun mode without a tun fd
  *  - every transport socket it binds is protect()ed (onSocketCreated)
- *  - address(es), routes and DNS arrive as callbacks; the one-shot
- *    onConfigured signals everything is known: Builder -> establish() ->
- *    the detached fd is attached to the RUNNING engine
+ *  - the tun address, address(es), routes and DNS arrive as callbacks;
+ *    onConfigured signals everything is known (again on each change):
+ *    Builder -> establish() -> the detached fd is attached to the RUNNING
+ *    engine
  *  - disconnect = ask the engine to exit cleanly (the peer gets the
  *    OpenVPN EXIT notify)
  *
@@ -43,8 +44,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     companion object {
         const val ACTION_CONNECT = "io.uvpn.android.CONNECT"
-        const val ACTION_ADD = "io.uvpn.android.ADD" // add a server to the live session
-        const val ACTION_REMOVE = "io.uvpn.android.REMOVE" // drop one server from it
+        const val ACTION_ADD = "io.uvpn.android.ADD" // add a profile to the live session
+        const val ACTION_REMOVE = "io.uvpn.android.REMOVE" // drop one profile from it
         const val ACTION_DISCONNECT = "io.uvpn.android.DISCONNECT"
         const val EXTRA_CONFIG = "config"        // raw profile text
         const val EXTRA_PROFILE = "profile"      // name in the ProfileStore
@@ -74,20 +75,24 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private var engineRunning = false
     private var userStopped = false
     private var restartPending = false
+    private var startScheduled = false // stopped for a restart, starting in a moment
 
     private var currentState = State.DISCONNECTED
     private var profileName: String? = null // for the notification title
     private var connectedSinceMs = 0L
     private var trafficSeen = false
     private var currentConfig: String? = null // config the running engine uses
-    private var pendingConfig: String? = null  // config to (re)start on next stop
 
-    // Multi-server: the profiles joined into the live session, the global
-    // credentials it uses (if any), the per-connection cred files written for
-    // the merged config, and the last tun config we established (to avoid
-    // re-establishing on every per-session onConfigured re-fire).
+    // The profiles joined into the live session (in join order; see
+    // ConfigMerge.base for the one used as written), the credentials
+    // prompted for them, the
+    // per-profile cred files written for the session config, and the last
+    // tun config we established (to avoid re-establishing on every
+    // per-session onConfigured re-fire).
     private val active = mutableListOf<ConfigMerge.ActiveProfile>()
-    private var sessionCreds: Pair<String, String>? = null
+    // [active] as of its last change, for the engine thread's lookups
+    @Volatile private var activeSnap: List<ConfigMerge.ActiveProfile> = emptyList()
+    private val creds = HashMap<String, Pair<String, String>>()
     private var credFiles: List<File> = emptyList()
     private var lastEstablishedKey: String? = null
     // What each connected server pushed, keyed by its label, in join order.
@@ -102,7 +107,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private var lastTxBytes = 0L
     private var lastStatsAt = 0L
 
-    private var pendingCredentials: Pair<String, String>? = null
     private var connectivity: ConnectivityManager? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var underlyingNetwork: Network? = null
@@ -119,7 +123,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         // bring-up (main thread stuck in binder, observed as ANR).
         registerNetworkCallback()
         // A previous process may have been killed mid-session, leaving the
-        // engine config (typed credentials) and per-connection key files
+        // engine config (typed credentials) and per-profile key files
         // behind.  Sweep them unless an engine from an earlier service
         // instance in this process is still running (it re-reads them on
         // reload/reconnect; its own onStopped cleans up).
@@ -160,15 +164,16 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     }
                     return START_NOT_STICKY
                 }
-                pendingCredentials =
-                    if (user != null && pass != null) user to pass else null
-                // Fresh session: this profile is the sole active server (added
-                // servers append to this list); its creds become the session's.
+                val typed = if (user != null && pass != null) user to pass else null
+                // Fresh session: this profile is its sole member (added ones
+                // append to this list).
+                val name = profileName ?: "profile"
                 active.clear()
-                active.add(ConfigMerge.ActiveProfile(profileName ?: "profile", config))
-                sessionCreds = pendingCredentials
+                active.add(ConfigMerge.ActiveProfile(name, config))
+                creds.clear()
+                typed?.let { creds[name] = it }
                 startForeground(1, buildNotification(getString(R.string.connecting_ellipsis)))
-                connect(config)
+                connect()
                 return START_STICKY
             }
             ACTION_ADD -> {
@@ -192,9 +197,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 profileName = store.lastUsed
                 active.clear()
                 active.add(ConfigMerge.ActiveProfile(profileName ?: "profile", config))
-                sessionCreds = null
+                creds.clear()
                 startForeground(1, buildNotification(getString(R.string.notif_connecting_always_on)))
-                connect(config)
+                connect()
                 return START_STICKY
             }
         }
@@ -206,6 +211,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         unregisterNetworkCallback()
         if (engineRunning) UvpnNative.stop()
         super.onDestroy()
@@ -215,25 +221,31 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     // Engine lifecycle
     // ------------------------------------------------------------------
 
-    private fun connect(config: String) {
+    /**
+     * (Re)start the engine on the session config of [active].  While one runs
+     * (a re-tap, switching profiles, a mesh joining), restart it cleanly
+     * instead of starting a second one — a second UvpnNative.start() would
+     * fail (EBUSY) and tear the working tunnel down.  During a restart
+     * already under way, nothing to do: its start builds from [active].
+     */
+    private fun connect() {
         userStopped = false
-        if (engineRunning) {
-            // Already connected (e.g. a re-tap, or switching profiles):
-            // restart cleanly instead of starting a second engine — a
-            // second UvpnNative.start() would fail (EBUSY) and tear the
-            // working tunnel down.
-            pendingConfig = config
-            restartPending = true
-            setState(State.RECONNECTING, "switching profile")
-            UvpnNative.stop()
-        } else {
-            startEngine(config)
+        when {
+            engineRunning -> {
+                if (restartPending) return
+                restartPending = true
+                setState(State.RECONNECTING, "switching profile")
+                UvpnNative.stop()
+            }
+            startScheduled -> {}
+            else -> startEngine(sessionConfig())
         }
     }
 
+    /** Start the engine on @config, a session config from [sessionConfig]. */
     private fun startEngine(config: String) {
-        currentConfig = config
         addrs.clear(); routes.clear(); dnsServers.clear()
+        tunAddr4 = null; tunAddr6 = null
         redirectGw4 = false; redirectGw6 = false
         established = false
         lastEstablishedKey = null
@@ -247,30 +259,24 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         setState(State.CONNECTING, "handshaking")
 
         val confFile = File(filesDir, "uvpn.conf")
-        // the engine needs a device name even though the actual device is
-        // ours (VpnService) — default one in if the profile has none
-        val hasDev = config.lineSequence()
-            .any { it.trim().let { l -> l == "dev" || l.startsWith("dev ") } }
-        var text = if (hasDev) config else "dev tun0\n$config"
-        // bare auth-user-pass + credentials from the UI -> inline block
-        pendingCredentials?.let { (user, pass) ->
-            if (!ConfigMerge.credentialSafe(user) || !ConfigMerge.credentialSafe(pass))
-                log("uvpn: not injecting credentials containing line breaks")
-            else if (text.lineSequence().any { it.trim() == "auth-user-pass" })
-                text += "\n<auth-user-pass>\n$user\n$pass\n</auth-user-pass>\n"
+        currentConfig = writeEngineConfig(config)
+        // a config the core rejects would only stop the engine at once: say
+        // why instead
+        val check = UvpnNative.checkConfigFile(confFile)
+        if (!check.ok) {
+            val why = ProfileCheck.reason(check)
+            ProfileCheck.errors(check).forEach { log("uvpn: $it") }
+            UvpnState.transientMessage.postValue(getString(R.string.cannot_start, why))
+            endSession()
+            setState(State.DISCONNECTED, why)
+            handler.post { finishService() }
+            return
         }
-        // Per-profile options (route-all-traffic) -> redirect-gateway directive,
-        // unless the profile text already carries one.
-        profileName?.let { name ->
-            val dirs = ProfileStore(this).options(name).toDirectives()
-            if (dirs.isNotEmpty() && !hasRedirectGateway(text))
-                text += "\n$dirs"
-        }
-        writeEngineConfig(text)
 
         val rc = UvpnNative.start(confFile.absolutePath)
         if (rc != 0) {
             log("uvpn: native start failed: $rc")
+            endSession()
             setState(State.DISCONNECTED, "start failed")
             stopSelf()
             return
@@ -279,32 +285,95 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         postActive()
     }
 
+    /** An engine restart under way: stopping, or about to start again. */
+    private fun restarting() = restartPending || startScheduled
+
+    /** Publish [active] to the UI and to the engine thread's lookups. */
     private fun postActive() {
-        UvpnState.activeProfiles.postValue(active.map { it.name })
+        activeSnap = active.toList()
+        UvpnState.activeProfiles.postValue(activeSnap.map { it.name })
+    }
+
+    /** Forget the session (no engine running): its profiles, credentials
+     *  and on-disk config. */
+    private fun endSession() {
+        startScheduled = false
+        currentConfig = null
+        deleteEngineFiles()
+        active.clear()
+        creds.clear()
+        postActive()
+        UvpnNative.listener = null
     }
 
     /**
-     * Add a profile's server to the RUNNING session without disconnecting:
-     * validate it can be merged, append it, rewrite uvpn.conf as a merged
-     * multi-`<connection>` config, and reload.  The running servers keep
-     * their sessions (apply_reload matches them by host:port); the new one
-     * connects.  Rejected (with a user message) when it cannot be merged.
+     * The engine config of the current session (see [ConfigMerge.buildConfig]),
+     * writing its per-profile cred files and deleting those no longer used.
+     */
+    private fun sessionConfig(): String {
+        val r = ConfigMerge.buildConfig(active, filesDir, creds, mergedRedirectDirectives())
+        (credFiles - r.credFiles.toSet()).forEach { runCatching { it.delete() } }
+        credFiles = r.credFiles
+        return r.config
+    }
+
+    /**
+     * Apply a change just made to [active]: check the new session config
+     * with the core and reload the engine on it (live: every unchanged link
+     * stays up), or restart it when the session's base changed (@restart),
+     * as a static address and key cannot change live.  A config the core
+     * rejects undoes the change (@undo) and tells the user why.  During a
+     * restart, the next start picks the change up.  Returns false if undone.
+     */
+    private fun applyChange(restart: Boolean, what: String, undo: () -> Unit): Boolean {
+        val text = sessionConfig()
+        val check = UvpnNative.checkConfig(ConfigMerge.dropUnsafeDirectives(text) {}, filesDir)
+        if (!check.ok) {
+            undo()
+            sessionConfig()
+            ProfileCheck.errors(check).forEach { log("uvpn: $it") }
+            UvpnState.transientMessage.postValue(
+                getString(R.string.cannot_change_session, ProfileCheck.reason(check)))
+            return false
+        }
+        log(what)
+        when {
+            restart || restarting() -> connect()
+            else -> {
+                currentConfig = writeEngineConfig(text)
+                UvpnNative.reload()
+            }
+        }
+        postActive()
+        return true
+    }
+
+    /**
+     * Add a profile to the running session: a server as a `<pull>` block,
+     * live; a mesh as the session's base, by a restart.  Rejected (with a
+     * user message) when it cannot join.
      */
     private fun addProfile(name: String) {
         val cfg = ProfileStore(this).get(name) ?: run {
             UvpnState.transientMessage.postValue(getString(R.string.profile_not_found)); return
         }
-        if (!engineRunning) { // nothing running: a plain connect
+        if (!engineRunning && !restarting()) { // nothing running: a plain connect
             active.clear()
             active.add(ConfigMerge.ActiveProfile(name, cfg))
-            sessionCreds = null
+            creds.clear()
             profileName = name
             startForeground(1, buildNotification(getString(R.string.connecting_ellipsis)))
-            connect(cfg)
+            connect()
             return
         }
-        val label = ConfigMerge.remoteLabel(cfg)
-        if (active.any { ConfigMerge.remoteLabel(it.config) == label }) {
+        fun reject(reason: Int) = UvpnState.transientMessage.postValue(
+            getString(R.string.cannot_add_profile, name, getString(reason)))
+        if (active.any { it.name == name }) {
+            UvpnState.transientMessage.postValue(getString(R.string.already_in_session, name))
+            return
+        }
+        val label = ConfigMerge.serverLabels(cfg).firstOrNull()
+        if (label != null && active.any { label in ConfigMerge.serverLabels(it.config) }) {
             UvpnState.transientMessage.postValue(getString(R.string.server_already_connected, label))
             return
         }
@@ -312,30 +381,41 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             UvpnState.transientMessage.postValue(getString(R.string.too_many_servers))
             return
         }
+        val mesh = ConfigMerge.isMesh(cfg)
         try {
-            active.forEach { ConfigMerge.checkMergeable(it.config) }
-            ConfigMerge.checkMergeable(cfg)
+            if (mesh) {
+                if (active.any { ConfigMerge.isMesh(it.config) })
+                    throw ConfigMerge.RejectException(R.string.merge_second_mesh)
+                if (ConfigMerge.promptsForCredentials(cfg))
+                    throw ConfigMerge.RejectException(R.string.merge_user_pass)
+                // the servers, a base one included, become <pull> blocks
+                active.forEach { ConfigMerge.checkJoinable(it.config, it.name in creds) }
+            } else {
+                ConfigMerge.checkJoinable(cfg)
+            }
         } catch (e: ConfigMerge.RejectException) {
-            UvpnState.transientMessage.postValue(
-                getString(R.string.cannot_add_profile, name, getString(e.reason)))
+            reject(e.reason)
             return
         }
 
-        active.add(ConfigMerge.ActiveProfile(name, cfg))
-        val merged = ConfigMerge.buildMergedConfig(
-            active, filesDir, sessionCreds, mergedRedirectDirectives())
-        credFiles = merged.credFiles
-        currentConfig = writeEngineConfig(merged.config)
-        log("uvpn: adding server $label to the session")
-        UvpnNative.reload()
-        postActive()
+        val before = ConfigMerge.base(active, creds)?.name
+        val p = ConfigMerge.ActiveProfile(name, cfg)
+        active.add(p)
+        val restart = ConfigMerge.base(active, creds)?.name != before
+        applyChange(restart, if (restart) "uvpn: adding $name to the session, which restarts"
+                             else "uvpn: adding server ${label ?: name} to the session") {
+            active.remove(p)
+        }
     }
 
-    /** Session-global redirect-gateway for a merged session: OR the active
-     *  profiles' route-all options (the tun is shared).  Suppressed if any
-     *  active profile config already carries a redirect-gateway of its own. */
+    /**
+     * Session-global redirect-gateway: OR the profiles' route-all options
+     * and the redirect-gateway in the text of each joined server (a block
+     * cannot carry one).  The base's own redirect-gateway, if any, rules.
+     */
     private fun mergedRedirectDirectives(): String {
-        if (active.any { hasRedirectGateway(it.config) }) return ""
+        val base = ConfigMerge.base(active, creds)
+        if (base != null && hasRedirectGateway(base.config)) return ""
         val store = ProfileStore(this)
         var v4 = false
         var v6 = false
@@ -343,6 +423,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             val o = store.options(it.name)
             v4 = v4 || o.redirectV4
             v6 = v6 || o.redirectV6
+            if (it !== base && hasRedirectGateway(it.config)) {
+                val flags = it.config.lineSequence().map { l -> l.trim() }
+                    .filter { l -> l.startsWith("redirect-gateway") }.joinToString(" ")
+                v4 = v4 || !flags.contains("!ipv4")
+                v6 = v6 || flags.contains("ipv6") && !flags.contains("!ipv6")
+            }
         }
         return ProfileOptions(v4, v6).toDirectives()
     }
@@ -362,9 +448,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     /**
      * Delete the engine's on-disk inputs: uvpn.conf (may hold the typed
-     * auth-user-pass credentials) and every per-connection credential file
-     * (conn-*).  The engine re-reads them on reload and reconnect, so only
-     * call this when no engine is running.
+     * auth-user-pass credentials) and every per-profile credential or check
+     * file (conn-*).  The engine re-reads them on reload and reconnect, so
+     * only call this when no engine is running.
      */
     private fun deleteEngineFiles() {
         runCatching { File(filesDir, "uvpn.conf").delete() }
@@ -374,42 +460,38 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     }
 
     /**
-     * Drop one profile's server from the running session without disturbing the
-     * others: rewrite uvpn.conf without it and reload (the engine tears that
-     * remote down, re-fires configured, and the tun re-establishes shrunk).
-     * Removing the last server ends the whole session.
+     * Drop one profile from the running session: live for a server (the
+     * engine tears that link down, re-fires configured, and the tun
+     * re-establishes shrunk), by a restart when the session's base changes
+     * (the mesh leaving).  Removing the last one ends the whole session.
      */
     private fun removeProfile(name: String) {
-        if (!engineRunning) return
+        if (!engineRunning && !restarting()) return
         val idx = active.indexOfFirst { it.name == name }
         if (idx < 0) {
             UvpnState.transientMessage.postValue(getString(R.string.not_in_session, name))
             return
         }
-        if (active.size <= 1) { // the last server: tear the whole thing down
+        if (active.size <= 1) { // the last one: tear the whole thing down
             disconnect()
             return
         }
+        val before = ConfigMerge.base(active, creds)?.name
         val gone = active.removeAt(idx)
-        val label = ConfigMerge.remoteLabel(gone.config)
-        // Forget the gone server's reported info + DNS (no native dns_del).  Its
-        // serverInfo is keyed by the native "host:port" label, which may carry a
-        // port the profile omitted, so find it by profile name.  postActive()
-        // below republishes the shrunk active set.
+        val goneCreds = creds.remove(name)
+        val restart = ConfigMerge.base(active, creds)?.name != before
+        val label = ConfigMerge.serverLabels(gone.config).firstOrNull() ?: name
+        val ok = applyChange(restart, if (restart) "uvpn: removing $label from the session, which restarts"
+                                      else "uvpn: removing server $label from the session") {
+            active.add(idx, gone)
+            goneCreds?.let { creds[name] = it }
+        }
+        if (!ok) return
+        // Forget the gone server's reported info + DNS (no native dns_del).
         val goneKey = serverInfo.entries.firstOrNull { it.value.profile == name }?.key
         val goneDns = goneKey?.let { serverInfo[it]?.dns }.orEmpty()
         synchronized(dnsServers) { dnsServers.removeAll(goneDns.toSet()) }
         goneKey?.let { serverInfo.remove(it) }
-
-        val merged = ConfigMerge.buildMergedConfig(
-            active, filesDir, sessionCreds, mergedRedirectDirectives())
-        val stale = credFiles - merged.credFiles.toSet()
-        stale.forEach { runCatching { it.delete() } }
-        credFiles = merged.credFiles
-        currentConfig = writeEngineConfig(merged.config)
-        log("uvpn: removing server $label from the session")
-        UvpnNative.reload()
-        postActive()
     }
 
     private fun disconnect() {
@@ -419,6 +501,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             setState(State.DISCONNECTED, "disconnecting")
             UvpnNative.stop()
         } else {
+            endSession()
             finishService()
         }
     }
@@ -428,7 +511,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private fun restartEngine(reason: String) {
         if (!engineRunning || restartPending) return
         log("uvpn: $reason — reconnecting")
-        pendingConfig = currentConfig // same profile, fresh handshake
         restartPending = true
         setState(State.RECONNECTING, reason)
         UvpnNative.stop()
@@ -436,26 +518,31 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     override fun onStopped() {
         log("uvpn: engine stopped")
+        // the session state is the main thread's
+        handler.post { engineStopped() }
+    }
+
+    private fun engineStopped() {
         engineRunning = false
         tunInterface?.close()
         tunInterface = null
         established = false
 
-        if (restartPending && !userStopped) {
+        if (restartPending && !userStopped && active.isNotEmpty()) {
             restartPending = false
-            val cfg = pendingConfig ?: currentConfig
-            pendingConfig = null
+            startScheduled = true
             handler.postDelayed({
-                if (!userStopped && cfg != null) startEngine(cfg)
+                startScheduled = false
+                if (!userStopped && !engineRunning && active.isNotEmpty())
+                    startEngine(sessionConfig())
             }, 1000)
             return
         }
+        restartPending = false
         // Full stop: the session is gone; drop its config (credentials) and
-        // per-connection cred files.
-        deleteEngineFiles()
-        active.clear()
-        UvpnNative.listener = null
-        handler.post { finishService() }
+        // per-profile cred files.
+        endSession()
+        finishService()
     }
 
     private fun finishService() {
@@ -527,21 +614,24 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         fun toks(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         // Keyed by the server label, as the peer reports are.
         serverInfo[server] = UvpnState.ServerInfo(
-            server, profileForServer(server), toks(addr), toks(routes), toks(dns))
+            server, profileForServer(server) ?: server, toks(addr), toks(routes), toks(dns))
     }
 
-    /** The active profile whose remote is @server, or @server itself when none
-     *  matches.  The native label is always "host:port" (IPv6 bracketed), while
-     *  a profile's remoteLabel may omit the port ("remote host" -> "host"), so
-     *  match on host first and only require the port when both carry one. */
-    private fun profileForServer(server: String): String {
+    /** The active profile one of whose remotes is @server, or null.  The
+     *  engine names a server "host:port" (IPv6 bracketed), while a profile's
+     *  remote may omit the port ("remote host" -> "host"), so match on host
+     *  first and only require the port when both carry one.  Runs on the
+     *  engine thread: reads [activeSnap]. */
+    private fun profileForServer(server: String): String? {
         val (sh, sp) = splitHostPort(server)
-        val labels = active.map { it to splitHostPort(ConfigMerge.remoteLabel(it.config) ?: "") }
+        val labels = activeSnap.flatMap { p ->
+            ConfigMerge.serverLabels(p.config).map { p to splitHostPort(it) }
+        }
             .filter { (_, l) -> l.first.isNotEmpty() && l.first.equals(sh, ignoreCase = true) }
         // an exact host:port first, so "host" and "host 443" stay apart
         return (labels.firstOrNull { (_, l) -> l.second == sp }
             ?: labels.firstOrNull { (_, l) -> l.second == null || sp == null })
-            ?.first?.name ?: server
+            ?.first?.name
     }
 
     /** Split "host", "host:port" or "[v6]:port" into (host, port?). */
@@ -715,7 +805,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                 (if (bypassV6) ", IPv6 outside the VPN" else "") + ")")
             UvpnState.info.postValue(
                 UvpnState.ConnInfo(al, routeLabels, dnsAdded,
-                                   remotes(currentConfig.orEmpty()), connectedSinceMs)
+                                   ConfigMerge.serverLabels(currentConfig.orEmpty()), connectedSinceMs)
             )
             setState(State.CONNECTED, al.joinToString(" "))
         } catch (e: Exception) {
@@ -748,6 +838,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     override fun onPeerStatus(peers: List<PeerStatus>) {
         val nowMs = SystemClock.elapsedRealtime()
+        val mesh = activeSnap.firstOrNull { ConfigMerge.isMesh(it.config) }
         val out = peers.map { p ->
             // the name may change once up (raw-key peers); the remote does not
             val key = p.remote.ifEmpty { p.name }
@@ -765,7 +856,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             // what it pushed, while up: a reconnect may push something else
             val info = if (p.state == PeerStatus.State.UP)
                 serverInfo[p.name] ?: serverInfo[p.remote] else null
-            UvpnState.Peer(key, p, profileForServer(key), rxRate, txRate, info)
+            // mesh peers belong to the mesh profile; a server reports under
+            // its first remote, then its current address
+            val profile = if (!p.server) mesh?.name ?: key
+                else profileForServer(p.name) ?: profileForServer(key) ?: key
+            UvpnState.Peer(key, p, profile, rxRate, txRate, info)
         }
         UvpnState.peers.postValue(out)
     }

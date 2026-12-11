@@ -40,6 +40,16 @@
     <string name="add_to_session">Add to session</string>
     <string name="switch_profile">Switch</string>
     <string name="remove_from_session_confirm">Remove \"%1$s\" from the session? The other servers stay connected.</string>
+    <string name="remove_from_session_restart">Remove \"%1$s\" from the session? The session restarts briefly.</string>
+    <string name="add_mesh_restart">Adding the mesh profile \"%1$s\" restarts the session briefly.</string>
+    <string name="add">Add</string>
+    <string name="profile_has_errors">This profile has errors</string>
+    <string name="profile_invalid">uvpn cannot load this profile.</string>
+    <string name="fix_it">Edit</string>
+    <string name="save_anyway">Save anyway</string>
+    <string name="import_anyway">Import anyway</string>
+    <string name="cannot_start">Cannot start: %1$s</string>
+    <string name="cannot_change_session">Session unchanged: %1$s</string>
     <string name="remove">Remove</string>
     <string name="username_hint">username</string>
     <string name="password_hint">password</string>
@@ -128,11 +138,13 @@
     <string name="not_in_session">\"%1$s\" is not in the session</string>
 
     <!-- Reasons a profile cannot join a session -->
-    <string name="merge_raw_key">raw-key profiles cannot be added to a session</string>
-    <string name="merge_multi_server">multi-server profiles cannot be added</string>
-    <string name="merge_one_server">profile must have exactly one server</string>
-    <string name="merge_user_pass">username/password profiles must be connected separately</string>
-    <string name="merge_no_cert_key">profile is missing its certificate/key</string>
+    <string name="merge_mesh">it is a mesh profile</string>
+    <string name="merge_second_mesh">the session already has a mesh profile</string>
+    <string name="merge_bad_block">an inline block holds a tag line</string>
+    <string name="merge_multi_server">profiles with &lt;connection&gt; or &lt;pull&gt; blocks cannot be added</string>
+    <string name="merge_one_server">profile has no server (remote)</string>
+    <string name="merge_user_pass">username/password profiles must be connected first</string>
+    <string name="merge_no_cert_key">profile is missing its client certificate/key</string>
     <string name="merge_no_ca">profile is missing its CA / peer-fingerprint</string>
     <string name="merge_no_tls_crypt">profile is missing its tls-crypt key</string>
 </resources>

@@ -261,21 +261,11 @@ class ProfilesFragment : Fragment() {
     }
 }
 
-/** Every `remote HOST [PORT]` of a config, as "host:port", in order, whether
- *  top level or inside `<connection>` blocks (uvpn's per-remote credentials),
- *  so multi-server profiles list all their servers. */
-fun remotes(config: String): List<String> =
-    config.lineSequence()
-        .map { it.trim() }
-        .filter { it.startsWith("remote ") }
-        .mapNotNull {
-            val p = it.split(Regex("\\s+"))
-            if (p.size >= 2) p[1] + (if (p.size >= 3) ":${p[2]}" else "") else null
-        }
-        .toList()
+/** Every server of a config as "host:port" (see ConfigMerge.serverLabels). */
+fun remotes(config: String): List<String> = ConfigMerge.serverLabels(config)
 
 /** Compact server label for a profile: "host:port", or "host:port +N more"
- *  when several `<connection>` blocks are present. */
+ *  when it has several server remotes. */
 fun remotesLabel(ctx: Context, config: String): String? {
     val r = remotes(config)
     return when {

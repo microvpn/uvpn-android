@@ -5,79 +5,145 @@ import androidx.annotation.StringRes
 import java.io.File
 
 /**
- * Merge several single-server profiles into one uvpn config so their servers
- * run in a single live session (uvpn's `<connection>` blocks + reload).
+ * Join profiles into one uvpn config, so several servers and at most one
+ * mesh run in a single live session (uvpn's `<pull>` blocks + reload).
  *
- * Each profile becomes one self-contained `<connection>` block: its `remote`
- * plus its own credentials.  uvpn's `<connection>` parser accepts cert/key/ca
- * and tls-crypt as FILE paths (but not a nested `<tls-crypt>` block), so the
- * profile's inline PEM/key bodies are written to per-connection files and
- * referenced by path.  Only a strict whitelist of directives is emitted into
- * a block — any unknown directive there is a hard parse error that would fail
- * the whole reload.  auth-user-pass is global (one per session), which
- * constrains which profiles can be merged (see [checkMergeable]).
+ * Every server profile becomes a `<pull>` block with its own remotes and
+ * credentials: inline cert/key/ca and auth-user-pass, and the tls-crypt key
+ * (which a `<pull>` cannot take as a nested block) written to a per-profile
+ * file.  The blocks sit under the session's base: the mesh profile when
+ * there is one, used as written (its static address, private key and
+ * `<peer>`s are session-global), else a bare header.  A server profile that
+ * cannot be a block (see [checkJoinable]) can still run alone, as the base.
+ * Only a strict whitelist of directives goes into a block: any other is a
+ * hard parse error.  Every session config goes through [buildConfig], so an
+ * unchanged block or base stays byte-identical across reloads and the
+ * engine keeps its link up while others come and go.
+ *
+ * Profile text is read with a port of the core's config tokenizer
+ * ([parse]), so what is checked or dropped here is exactly what the engine
+ * would apply.
  */
 object ConfigMerge {
 
     data class ActiveProfile(val name: String, val config: String)
 
-    /** Merged config text plus the per-connection files written (for cleanup). */
+    /** Config text plus the per-profile files written (for cleanup). */
     data class Result(val config: String, val credFiles: List<File>)
 
-    /** A profile that cannot be merged; [reason] is shown to the user. */
+    /** A profile that cannot join; [reason] is shown to the user. */
     class RejectException(@StringRes val reason: Int) : Exception()
 
-    /** Body of an inline `<tag>...</tag>` block (without the tag lines), or null. */
-    private fun inlineBlock(config: String, tag: String): String? {
-        val lines = config.lines()
-        val open = lines.indexOfFirst { it.trim() == "<$tag>" }
-        if (open < 0) return null
-        val close = lines.indexOfFirst { it.trim() == "</$tag>" }
-        if (close <= open) return null
-        return lines.subList(open + 1, close).joinToString("\n")
+    // ------------------------------------------------------------------
+    // The core's tokenizer
+    // ------------------------------------------------------------------
+
+    private sealed class Item {
+        /** A directive line, trimmed; [start, end) is its raw text. */
+        class Line(val text: String, val start: Int, val end: Int) : Item()
+
+        /** An inline `<tag>` block and its raw content. */
+        class Block(val tag: String, val content: String) : Item()
     }
 
-    private fun hasDirective(config: String, name: String) =
-        config.lineSequence().any {
-            val t = it.trim(); t == name || t.startsWith("$name ")
+    /** C isspace() */
+    private fun coreSpace(c: Char) =
+        c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r'
+
+    /**
+     * @config as the core reads it: lines split at LF, trimmed, comments
+     * skipped; a trimmed `<tag>` line opens a block whose content runs to
+     * the first `</tag>` at the start of a raw line, and the rest of that
+     * line is read as a new line.  Stops where the core would fail (an
+     * unterminated block or an overlong tag), which keeps the engine from
+     * starting anyway.
+     */
+    private fun parse(config: String): List<Item> {
+        val out = mutableListOf<Item>()
+        val n = config.length
+        var p = 0
+        while (p < n) {
+            val nl = config.indexOf('\n', p)
+            val start = p
+            val end = if (nl >= 0) nl else n
+            p = if (nl >= 0) nl + 1 else n
+            val line = config.substring(start, end).trim(::coreSpace)
+            if (line.isEmpty() || line[0] == '#' || line[0] == ';') continue
+            if (line.length >= 2 && line[0] == '<' && line[1] != '/' && line.last() == '>') {
+                val tag = line.substring(1, line.length - 1)
+                if (tag.length >= 32) break
+                val closing = "</$tag>"
+                var q = p
+                var close = -1
+                while (true) {
+                    val f = config.indexOf(closing, q)
+                    if (f < 0) break
+                    if (f == p || config[f - 1] == '\n') { close = f; break }
+                    q = f + 1
+                }
+                if (close < 0) break
+                out.add(Item.Block(tag, config.substring(p, close)))
+                p = close + closing.length
+                if (p < n && config[p] == '\n') p++
+                continue
+            }
+            out.add(Item.Line(line, start, end))
         }
+        return out
+    }
+
+    private fun tokens(line: String) = line.split(' ', '\t').filter { it.isNotEmpty() }
+
+    /** Body of the first inline `<tag>` block (no trailing newline), or null. */
+    private fun inlineBlock(config: String, tag: String): String? =
+        parse(config).firstNotNullOfOrNull { (it as? Item.Block)?.takeIf { b -> b.tag == tag } }
+            ?.content?.removeSuffix("\n")
+
+    /** The top-level directive lines of @config with option @name. */
+    private fun directives(config: String, name: String) =
+        parse(config).mapNotNull { (it as? Item.Line)?.text }.filter { tokens(it).firstOrNull() == name }
+
+    fun hasDirective(config: String, name: String) = directives(config, name).isNotEmpty()
+
+    // ------------------------------------------------------------------
+    // Safety
+    // ------------------------------------------------------------------
 
     /** True if @s can go into an `<auth-user-pass>` block verbatim: a CR,
-     *  LF or NUL would end the line early and let the rest of the value be
-     *  parsed as config directives (config injection). */
-    fun credentialSafe(s: String) = s.none { it == '\n' || it == '\r' || it == '\u0000' }
+     *  LF or NUL would end the line early, and a value starting with "</"
+     *  could end the block, either letting the rest be parsed as config
+     *  directives (config injection). */
+    fun credentialSafe(s: String) =
+        s.none { it == '\n' || it == '\r' || it == '\u0000' } && !s.startsWith("</")
 
     /** Directives the embedded engine must never take from profile text:
      *  `tun-fd N` would make it adopt an arbitrary fd of this process as its
      *  tun, `config PATH` would include another file. */
     private val UNSAFE_DIRECTIVES = setOf("tun-fd", "config")
-    // uvpn's parser resumes parsing right after an inline block's closing
-    // tag, so "</cert>config x" is a "config x" line: check that tail too.
-    private val CLOSING_TAG = Regex("^(</[^>]*>)(.*)$")
 
     /**
-     * @config with every top-level `tun-fd` / `config` directive removed
-     * (mirroring uvpn's config-file tokenizer: trimmed line, first
-     * space/tab-separated token, exact name); [onDrop] is told each dropped
-     * directive.  Inside `<connection>` blocks uvpn rejects both as unknown
-     * directives anyway.
+     * @config with every `tun-fd` / `config` directive the core would apply
+     * blanked out (its line kept, empty, so line numbers stay); [onDrop] is
+     * told each dropped directive.  The content of an inline block is data
+     * (e.g. a username) and is left alone.
      */
-    fun dropUnsafeDirectives(config: String, onDrop: (String) -> Unit): String =
-        config.split('\n').joinToString("\n") { line ->
-            val m = CLOSING_TAG.find(line)
-            val keep = m?.groupValues?.get(1) ?: ""
-            val rest = m?.groupValues?.get(2) ?: line
-            val opt = rest.trim().split(' ', '\t').first()
-            if (opt in UNSAFE_DIRECTIVES) {
-                onDrop(opt)
-                keep
-            } else {
-                line
-            }
+    fun dropUnsafeDirectives(config: String, onDrop: (String) -> Unit): String {
+        var text = config
+        // blanking a line cannot change how the text before it parses;
+        // re-parse until nothing is left to drop, all the same
+        while (true) {
+            val bad = parse(text).filterIsInstance<Item.Line>()
+                .filter { tokens(it.text).firstOrNull() in UNSAFE_DIRECTIVES }
+            if (bad.isEmpty()) return text
+            bad.forEach { onDrop(tokens(it.text).first()) }
+            val sb = StringBuilder(text)
+            for (l in bad.asReversed()) sb.delete(l.start, l.end)
+            text = sb.toString()
         }
+    }
 
     /**
-     * File-name tag for a profile's per-connection credential files.  A
+     * File-name tag for a profile's per-profile credential files.  A
      * readable slug alone is not unique ("a b" and "a_b" both map to "a_b",
      * so one profile's key would overwrite another's), so append a hash of
      * the exact name; the slug is length-capped to keep names within limits.
@@ -90,110 +156,202 @@ object ConfigMerge {
         return "$slug-$hash"
     }
 
-    /** host[:port] of a profile's single remote (for duplicate detection). */
-    fun remoteLabel(config: String): String? = remotes(config).firstOrNull()
+    // ------------------------------------------------------------------
+    // Profiles
+    // ------------------------------------------------------------------
+
+    /** A mesh profile: a static address, a raw private key or mesh peers.
+     *  At most one can be in a session (the tun has one address per family). */
+    fun isMesh(config: String) =
+        hasDirective(config, "ifconfig") || hasDirective(config, "ifconfig-ipv6") ||
+            hasDirective(config, "privkey") ||
+            parse(config).any { it is Item.Block && it.tag == "peer" }
+
+    /** Does @config prompt for its username/password at connect? */
+    fun promptsForCredentials(config: String) =
+        directives(config, "auth-user-pass").any { it == "auth-user-pass" } &&
+            inlineBlock(config, "auth-user-pass") == null
+
+    private fun isPort(s: String) = s.isNotEmpty() && s.all { it.isDigit() }
+
+    /** The profile's global port (`port`, else `rport`) and protocol. */
+    private fun portProto(config: String): Pair<String, String> {
+        val port = directives(config, "port").lastOrNull()?.let { tokens(it).getOrNull(1) }
+            ?: directives(config, "rport").lastOrNull()?.let { tokens(it).getOrNull(1) }
+            ?: "1194"
+        val proto = directives(config, "proto").lastOrNull()?.let { tokens(it).getOrNull(1) } ?: "udp"
+        return port to proto
+    }
+
+    /** host, port, proto of a `remote HOST [PORT] [PROTO]` line; a missing
+     *  port or proto is the profile's global one (@port, @proto). */
+    private fun remoteOf(line: String, port: String, proto: String): Triple<String, String, String> {
+        val t = tokens(line)
+        val third = t.getOrNull(2)
+        return when {
+            third == null -> Triple(t.getOrElse(1) { "" }, port, proto)
+            isPort(third) -> Triple(t[1], third, t.getOrNull(3) ?: proto)
+            else -> Triple(t[1], port, third) // "remote host proto"
+        }
+    }
+
+    /** The engine's "host:port" label of a remote (IPv6 bracketed). */
+    private fun label(host: String, port: String) =
+        if (host.contains(':')) "[$host]:$port" else "$host:$port"
 
     /**
-     * Verify a profile can join a merged session; throw [RejectException] with
-     * a user-facing reason otherwise.  A mergeable profile is a single-server,
-     * cert-based profile with its own tls-crypt and no interactive credentials.
+     * Every server remote of a profile as the engine labels it,
+     * "host:port", in order: top level (failover addresses of its server)
+     * and in `<connection>` / `<pull>` blocks.  A mesh `<peer>`'s remotes
+     * are not servers and are left out.
      */
-    fun checkMergeable(config: String) {
-        if (hasDirective(config, "privkey") || config.contains("<peer>"))
-            throw RejectException(R.string.merge_raw_key)
-        if (config.contains("<connection>"))
-            throw RejectException(R.string.merge_multi_server)
-        if (remotes(config).size != 1)
-            throw RejectException(R.string.merge_one_server)
-        if (hasDirective(config, "auth-user-pass") && !config.contains("<auth-user-pass>"))
-            throw RejectException(R.string.merge_user_pass)
+    fun serverLabels(config: String): List<String> {
+        val (port, proto) = portProto(config)
+        val out = mutableListOf<String>()
+        for (it in parse(config)) {
+            val lines = when {
+                it is Item.Line -> listOf(it.text)
+                it is Item.Block && (it.tag == "connection" || it.tag == "pull") ->
+                    it.content.lines().map { l -> l.trim(::coreSpace) }
+                else -> emptyList()
+            }
+            lines.filter { l -> tokens(l).firstOrNull() == "remote" && tokens(l).size >= 2 }
+                .forEach { l -> remoteOf(l, port, proto).let { (h, p, _) -> out.add(label(h, p)) } }
+        }
+        return out
+    }
 
-        val hasCert = inlineBlock(config, "cert") != null || hasDirective(config, "cert")
-        val hasKey = inlineBlock(config, "key") != null || hasDirective(config, "key")
-        val hasCa = inlineBlock(config, "ca") != null || hasDirective(config, "ca")
-        val hasFp = hasDirective(config, "peer-fingerprint")
-        val hasTc = inlineBlock(config, "tls-crypt") != null || hasDirective(config, "tls-crypt")
-        if (!hasCert || !hasKey)
+    /**
+     * Verify a server profile can be a `<pull>` block; throw
+     * [RejectException] with a user-facing reason otherwise: one server
+     * (failover remotes allowed) with its own client certificate and key,
+     * trust and tls-crypt key (a block would else take the base's), inline
+     * blocks that hold data only, and its username/password, if any,
+     * inline or prompted (@hasCreds).
+     */
+    fun checkJoinable(config: String, hasCreds: Boolean = false) {
+        if (isMesh(config))
+            throw RejectException(R.string.merge_mesh)
+        val blocks = parse(config).filterIsInstance<Item.Block>()
+        if (blocks.any { it.tag == "connection" || it.tag == "pull" })
+            throw RejectException(R.string.merge_multi_server)
+        if (directives(config, "remote").none { tokens(it).size >= 2 })
+            throw RejectException(R.string.merge_one_server)
+        if (promptsForCredentials(config) && !hasCreds)
+            throw RejectException(R.string.merge_user_pass)
+        // a block body is copied into the session config: a line starting
+        // a tag (e.g. "</pull>") would end the block and inject directives
+        if (blocks.any { b -> b.content.lineSequence().any { it.trim(::coreSpace).startsWith("<") } })
+            throw RejectException(R.string.merge_bad_block)
+
+        fun has(tag: String) = inlineBlock(config, tag) != null || hasDirective(config, tag)
+        if (!has("cert") || !has("key"))
             throw RejectException(R.string.merge_no_cert_key)
-        if (!hasCa && !hasFp)
+        if (!has("ca") && !has("peer-fingerprint"))
             throw RejectException(R.string.merge_no_ca)
-        if (!hasTc)
+        if (!has("tls-crypt"))
             throw RejectException(R.string.merge_no_tls_crypt)
     }
 
-    /** Wrap one profile into a `<connection>` block, writing its cred files. */
-    private fun wrap(p: ActiveProfile, dir: File, files: MutableList<File>): String {
-        val s = fileTag(p.name)
-        val sb = StringBuilder("<connection>\n")
+    private fun joinable(p: ActiveProfile, creds: Map<String, Pair<String, String>>) =
+        runCatching { checkJoinable(p.config, p.name in creds) }.isSuccess
 
-        // remote (first line; uvpn ignores a trailing proto token, UDP-only)
-        val remote = p.config.lineSequence().map { it.trim() }
-            .first { it.startsWith("remote ") }
-        sb.append(remote).append("\n")
+    /**
+     * The profile used as written as the session's base: the mesh one, else
+     * the first when it cannot be a `<pull>` block; null for a bare header.
+     */
+    fun base(active: List<ActiveProfile>, creds: Map<String, Pair<String, String>>): ActiveProfile? =
+        active.firstOrNull { isMesh(it.config) }
+            ?: active.firstOrNull()?.takeUnless { joinable(it, creds) }
 
-        // Emit "<tag> <path>" from an inline block, or pass through a file
-        // directive; returns true if the credential was present.
-        fun cred(tag: String, suffix: String): Boolean {
-            inlineBlock(p.config, tag)?.let { body ->
-                val f = File(dir, "conn-$s-$suffix")
-                f.writeText(body + "\n")
-                files.add(f)
-                sb.append("$tag ${f.absolutePath}\n")
-                return true
-            }
-            p.config.lineSequence().map { it.trim() }
-                .firstOrNull { it.startsWith("$tag ") }
-                ?.let { sb.append(it).append("\n"); return true }
-            return false
+    /** One profile as a `<pull>` block; its tls-crypt key goes to a file. */
+    private fun pullBlock(p: ActiveProfile, creds: Pair<String, String>?, dir: File,
+                          files: MutableList<File>): String {
+        val sb = StringBuilder("<pull>\n")
+        // port and protocol spelled out: a block would else take the base's
+        val (port, proto) = portProto(p.config)
+        directives(p.config, "remote").filter { tokens(it).size >= 2 }.forEach {
+            val (h, po, pr) = remoteOf(it, port, proto)
+            sb.append("remote $h $po $pr\n")
+        }
+        if (directives(p.config, "remote-cert-tls").any { tokens(it).getOrNull(1) == "server" })
+            sb.append("remote-cert-tls server\n")
+        if (hasDirective(p.config, "remote-random")) sb.append("remote-random\n")
+
+        for (tag in listOf("cert", "key", "ca")) {
+            val body = inlineBlock(p.config, tag)
+            if (body != null)
+                sb.append("<$tag>\n").append(body).append("\n</$tag>\n")
+            else
+                directives(p.config, tag).lastOrNull()?.let { sb.append(it).append("\n") }
+        }
+        directives(p.config, "peer-fingerprint").forEach { sb.append(it).append("\n") }
+        inlineBlock(p.config, "peer-fingerprint")?.lineSequence()
+            ?.map { it.trim(::coreSpace) }?.filter { it.isNotEmpty() && !it.startsWith("#") }
+            ?.forEach { sb.append("peer-fingerprint ").append(it).append("\n") }
+
+        val tc = inlineBlock(p.config, "tls-crypt")
+        if (tc != null) {
+            val f = File(dir, "conn-${fileTag(p.name)}-tc.key")
+            f.writeText(tc + "\n")
+            files.add(f)
+            sb.append("tls-crypt ${f.absolutePath}\n")
+        } else {
+            directives(p.config, "tls-crypt").lastOrNull()?.let { sb.append(it).append("\n") }
         }
 
-        cred("cert", "cert.pem")
-        cred("key", "key.pem")
-        // CA variant, else pin by peer-fingerprint(s)
-        if (!cred("ca", "ca.pem"))
-            p.config.lineSequence().map { it.trim() }
-                .filter { it.startsWith("peer-fingerprint ") }
-                .forEach { sb.append(it).append("\n") }
-        cred("tls-crypt", "tc.key")
-
-        sb.append("</connection>\n")
+        val auth = inlineBlock(p.config, "auth-user-pass")
+            ?: creds?.takeIf { (u, pw) -> credentialSafe(u) && credentialSafe(pw) }
+                ?.let { (u, pw) -> "$u\n$pw" }
+        if (auth != null)
+            sb.append("<auth-user-pass>\n").append(auth).append("\n</auth-user-pass>\n")
+        else
+            directives(p.config, "auth-user-pass").lastOrNull { it != "auth-user-pass" }
+                ?.let { sb.append(it).append("\n") }
+        sb.append("</pull>\n")
         return sb.toString()
     }
 
+    /** Session-wide options a server profile may set (no block can carry
+     *  them): with a bare header, taken from the first profile. */
+    private val SESSION_OPTIONS = listOf("keepalive", "reneg-sec")
+
     /**
-     * Build the merged uvpn.conf for @active (all validated with
-     * [checkMergeable]).  @sessionCreds, when set, is emitted as the single
-     * global `<auth-user-pass>` block.
+     * The engine config for the session of @active: the [base] as written
+     * (given a device name if it has none, and its prompted credentials for
+     * a bare `auth-user-pass`), else a bare header with the first profile's
+     * session-wide options; then @extraGlobal (session-wide directives, e.g.
+     * the route-all options); then a `<pull>` block per other profile.
+     * @creds holds the prompted credentials by profile name.
      */
-    fun buildMergedConfig(
+    fun buildConfig(
         active: List<ActiveProfile>,
         dir: File,
-        sessionCreds: Pair<String, String>?,
-        // Extra session-global directives (e.g. a redirect-gateway from the
-        // active profiles' route-all options); the merged session shares one
-        // tun, so route-all is global.  Empty by default.
+        creds: Map<String, Pair<String, String>>,
         extraGlobal: String = "",
     ): Result {
         val files = mutableListOf<File>()
-        val sb = StringBuilder("client\ndev tun0\nkeepalive 5 30\n")
-        if (extraGlobal.isNotEmpty()) sb.append(extraGlobal)
-        // Emit every profile's peer-fingerprint GLOBALLY as well: uvpn's
-        // reload reconciles the GLOBAL trust set, so a kept session whose
-        // server cert was pinned by fingerprint must stay globally trusted or
-        // reload would revoke it.  Each <connection> still pins its own, so
-        // the global set is only a union for trust reconciliation.
-        active.flatMap { p ->
-            p.config.lineSequence().map { it.trim() }
-                .filter { it.startsWith("peer-fingerprint ") }.toList()
-        }.distinct().forEach { sb.append(it).append("\n") }
-        for (p in active)
-            sb.append(wrap(p, dir, files))
-        // (credentials with line breaks are refused at the prompt and by the
-        // service; never emit them here either)
-        sessionCreds?.takeIf { (u, pw) -> credentialSafe(u) && credentialSafe(pw) }?.let { (u, pw) ->
-            sb.append("<auth-user-pass>\n").append(u).append("\n")
-                .append(pw).append("\n</auth-user-pass>\n")
+        if (active.isEmpty()) return Result("", files)
+        val base = base(active, creds)
+        val sb = StringBuilder()
+        if (base == null || !hasDirective(base.config, "dev"))
+            sb.append("dev tun0\n")
+        if (base != null) {
+            sb.append(base.config)
+            if (!base.config.endsWith("\n")) sb.append("\n")
+            creds[base.name]?.let { (u, pw) ->
+                // (credentials with line breaks are refused at the prompt and
+                // by the service; never emit them here either)
+                if (credentialSafe(u) && credentialSafe(pw) && promptsForCredentials(base.config))
+                    sb.append("<auth-user-pass>\n$u\n$pw\n</auth-user-pass>\n")
+            }
+        } else {
+            for (o in SESSION_OPTIONS)
+                directives(active.first().config, o).lastOrNull()?.let { sb.append(it).append("\n") }
         }
+        sb.append(extraGlobal)
+        for (p in active)
+            if (p !== base) sb.append(pullBlock(p, creds[p.name], dir, files))
         return Result(sb.toString(), files)
     }
 }
