@@ -259,9 +259,17 @@ class MainActivity : AppCompatActivity() {
             }
             Phase.CONNECTED -> {
                 val since = UvpnState.info.value?.connectedSinceMs
-                sub.text = if (since == null) getString(R.string.status_connected)
-                    else getString(R.string.status_connected_since,
-                        formatDuration((System.currentTimeMillis() - since) / 1000))
+                val uptime = since?.let { formatDuration((System.currentTimeMillis() - it) / 1000) }
+                // a mesh is up as soon as its tun is: say how many peers are
+                val up = if (sessionHasMesh()) UvpnState.peers.value.orEmpty()
+                    .count { it.status.state == PeerStatus.State.UP } else null
+                sub.text = when {
+                    up != null && uptime != null ->
+                        getString(R.string.status_connected_peers_since, up, uptime)
+                    up != null -> getString(R.string.status_connected_peers, up)
+                    uptime != null -> getString(R.string.status_connected_since, uptime)
+                    else -> getString(R.string.status_connected)
+                }
                 ticker.postDelayed({ tick() }, 1000)
             }
         }
@@ -353,21 +361,50 @@ class MainActivity : AppCompatActivity() {
         if (needsCreds) promptCredentials(name) else launchConsent(Pending(name, null, null))
     }
 
-    /** Add a profile's server to the running session (no consent needed). */
-    fun addToSession(name: String) {
-        startService(
-            Intent(this, UvpnVpnService::class.java)
-                .setAction(UvpnVpnService.ACTION_ADD)
-                .putExtra(UvpnVpnService.EXTRA_PROFILE, name)
-        )
-        showConnection()
+    private fun isMesh(name: String) = store.get(name)?.let { ConfigMerge.isMesh(it) } == true
+
+    private fun sessionHasMesh() = UvpnState.activeProfiles.value.orEmpty().any { isMesh(it) }
+
+    /** The session's base profile, used as written (see ConfigMerge.base):
+     *  removing it restarts the session.  Every profile in a session that
+     *  prompts for credentials has them. */
+    private fun sessionBase(): String? {
+        val act = UvpnState.activeProfiles.value.orEmpty()
+            .mapNotNull { n -> store.get(n)?.let { ConfigMerge.ActiveProfile(n, it) } }
+        return ConfigMerge.base(act, act.associate { it.name to ("" to "") })?.name
     }
 
-    /** Remove one profile's server from the running session (keeps the rest). */
-    fun requestRemove(name: String) {
+    /** Add a profile to the running session (no consent needed).  A mesh
+     *  profile restarts the session: say so first. */
+    fun addToSession(name: String) {
+        val add = {
+            startService(
+                Intent(this, UvpnVpnService::class.java)
+                    .setAction(UvpnVpnService.ACTION_ADD)
+                    .putExtra(UvpnVpnService.EXTRA_PROFILE, name)
+            )
+            showConnection()
+        }
+        if (!isMesh(name)) {
+            add()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle(name)
-            .setMessage(getString(R.string.remove_from_session_confirm, name))
+            .setMessage(getString(R.string.add_mesh_restart, name))
+            .setPositiveButton(R.string.add) { _, _ -> add() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** Remove one profile from the running session.  The others stay up,
+     *  unless it is the session's base, whose removal restarts it. */
+    fun requestRemove(name: String) {
+        val msg = if (name == sessionBase()) R.string.remove_from_session_restart
+            else R.string.remove_from_session_confirm
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setMessage(getString(msg, name))
             .setPositiveButton(R.string.remove) { _, _ ->
                 startService(
                     Intent(this, UvpnVpnService::class.java)

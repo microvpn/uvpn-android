@@ -33,6 +33,8 @@
     <string name="status_connecting">Connecting</string>
     <string name="status_connected">Connected</string>
     <string name="status_connected_since">"Connected  ·  %1$s"</string>
+    <string name="status_connected_peers">"Connected  ·  %1$d up"</string>
+    <string name="status_connected_peers_since">"Connected  ·  %1$d up  ·  %2$s"</string>
     <string name="show_log">Show log</string>
 
     <!-- Main screen: connect, session and sign-in dialogs -->
