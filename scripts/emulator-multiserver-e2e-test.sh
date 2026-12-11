@@ -14,9 +14,13 @@
 
 set -euo pipefail
 
+DEVICE_PORTS="1194 1195"
+source "$(dirname "$0")/lib-device.sh"
+
 if [ -z "${UVPN_TEST_UNSHARED:-}" ]; then
     unshare -r -m -n true 2>/dev/null \
         || { echo "[ms-e2e] ERROR: cannot create user namespaces"; exit 1; }
+    on_emulator || device_run_unshared "$0" "$@"
     export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
     export ANDROID_AVD_HOME=/tmp/uvpn-avd-home
     SDK_PRE="${ANDROID_HOME:-$HOME/Android/Sdk}"
@@ -61,26 +65,28 @@ cleanup() {
         echo; echo "=== server1 log ==="; tail -20 "$S1_LOG" 2>/dev/null || true
         echo; echo "=== server2 log ==="; tail -20 "$S2_LOG" 2>/dev/null || true
     fi
-    "$ADB" emu kill >/dev/null 2>&1 || true
+    on_emulator && "$ADB" emu kill >/dev/null 2>&1 || true
     sleep 2
     [ -n "$EMU_PID" ] && kill "$EMU_PID" 2>/dev/null || true
     [ -n "$S1_PID" ] && kill "$S1_PID" 2>/dev/null || true
     [ -n "$S2_PID" ] && kill "$S2_PID" 2>/dev/null || true
-    "$ADB" kill-server >/dev/null 2>&1 || true
+    on_emulator && "$ADB" kill-server >/dev/null 2>&1 || true
     [ $rc -eq 0 ] && echo "[ms-e2e] ✓ PASSED"
     rm -f "$S1_LOG" "$S2_LOG" "$EMU_LOG" "$CONF_A" "$CONF_B"
+    device_cleanup
     exit $rc
 }
 trap cleanup EXIT
 
 [ -f "$APK" ] || { echo "[ms-e2e] ERROR: $APK missing (gradle assembleDebug)"; exit 1; }
-[ -x "$EMULATOR" ] || { echo "[ms-e2e] ERROR: emulator not installed"; exit 1; }
+! on_emulator || [ -x "$EMULATOR" ] || { echo "[ms-e2e] ERROR: emulator not installed"; exit 1; }
 [ -n "$OPENVPN_BIN" ] || { echo "[ms-e2e] ERROR: no stock OpenVPN-compatible server >= 2.7.0"; exit 1; }
-[ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "[ms-e2e] ERROR: /dev/kvm not usable"; exit 1; }
+! on_emulator || { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { echo "[ms-e2e] ERROR: /dev/kvm not usable"; exit 1; }
 [ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
 
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 ip link set lo up
+device_setup
 # A host living behind each server (on the shared loopback), so we can verify
 # the client reaches a network the server pushed a route for — the strongest
 # source-NAT check, since such a destination is off every tun subnet and its
@@ -107,31 +113,33 @@ echo "[ms-e2e] Starting two --server instances (1194 nodeB / 1195 nodeC)..."
 start_server tun0 1194 10.99.0.0 nodeB 172.16.88.0 "$S1_LOG"; S1_PID=$!
 start_server tun1 1195 10.98.0.0 nodeC 172.16.99.0 "$S2_LOG"; S2_PID=$!
 
-echo "[ms-e2e] Booting emulator (headless, KVM)..."
-"$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
-    -gpu swiftshader_indirect -no-snapshot -wipe-data >"$EMU_LOG" 2>&1 &
-EMU_PID=$!
-"$ADB" start-server >/dev/null 2>&1
-deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
-until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: boot timeout"; exit 1; }
-    kill -0 "$EMU_PID" 2>/dev/null || { echo "[ms-e2e] ERROR: emulator died"; exit 1; }
-    sleep 5
-done
-echo "[ms-e2e] Emulator booted."
+if on_emulator; then
+    echo "[ms-e2e] Booting emulator (headless, KVM)..."
+    "$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
+        -gpu swiftshader_indirect -no-snapshot -wipe-data >"$EMU_LOG" 2>&1 &
+    EMU_PID=$!
+    "$ADB" start-server >/dev/null 2>&1
+    deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
+    until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+        [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: boot timeout"; exit 1; }
+        kill -0 "$EMU_PID" 2>/dev/null || { echo "[ms-e2e] ERROR: emulator died"; exit 1; }
+        sleep 5
+    done
+    echo "[ms-e2e] Emulator booted."
 
-# A cold boot (-wipe-data) can leave the radio/data network down for a while
-# after sys.boot_completed, so the first connect would hit "Network is
-# unreachable".  Wait for a default network (Android keeps the default route
-# in a per-network policy table, not /proc/net/route, so ask Connectivity
-# Manager).
-echo "[ms-e2e] Waiting for emulator data network..."
-deadline=$(( $(date +%s) + 240 ))
-until "$ADB" shell dumpsys connectivity 2>/dev/null \
-        | grep -qE "Active default network: [0-9]+"; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: no data network"; exit 1; }
-    sleep 3
-done
+    # A cold boot (-wipe-data) can leave the radio/data network down for a while
+    # after sys.boot_completed, so the first connect would hit "Network is
+    # unreachable".  Wait for a default network (Android keeps the default route
+    # in a per-network policy table, not /proc/net/route, so ask Connectivity
+    # Manager).
+    echo "[ms-e2e] Waiting for emulator data network..."
+    deadline=$(( $(date +%s) + 240 ))
+    until "$ADB" shell dumpsys connectivity 2>/dev/null \
+            | grep -qE "Active default network: [0-9]+"; do
+        [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: no data network"; exit 1; }
+        sleep 3
+    done
+fi
 
 "$ADB" install -r "$APK" >/dev/null
 "$ADB" shell appops set io.uvpn.android ACTIVATE_VPN allow
@@ -144,7 +152,7 @@ mkprofile() { # $1=port $2=server-fp-node $3=outfile
     cat > "$3" <<EOF
 client
 dev tun0
-remote 10.0.2.2 $1
+remote $SERVER_ADDR $1
 peer-fingerprint $(cat "$CERTS_DIR/$2.fp")
 keepalive 2 20
 <cert>

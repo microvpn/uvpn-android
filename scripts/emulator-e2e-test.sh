@@ -23,9 +23,13 @@
 
 set -euo pipefail
 
+DEVICE_PORTS=1194
+source "$(dirname "$0")/lib-device.sh"
+
 if [ -z "${UVPN_TEST_UNSHARED:-}" ]; then
     unshare -r -m -n true 2>/dev/null \
         || { echo "[emu-e2e] ERROR: cannot create user namespaces"; exit 1; }
+    on_emulator || device_run_unshared "$0" "$@"
     # Create the AVD here, BEFORE losing network: avdmanager insists on
     # fetching repository metadata, which fails inside the namespace.
     export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
@@ -78,26 +82,28 @@ cleanup() {
         echo; echo "=== server log (tail) ==="; tail -30 "$SRV_LOG" 2>/dev/null || true
         echo; echo "=== emulator log (tail) ==="; tail -10 "$EMU_LOG" 2>/dev/null || true
     fi
-    "$ADB" emu kill >/dev/null 2>&1 || true
+    on_emulator && "$ADB" emu kill >/dev/null 2>&1 || true
     sleep 2
     [ -n "$EMU_PID" ] && kill "$EMU_PID" 2>/dev/null || true
     [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null || true
-    "$ADB" kill-server >/dev/null 2>&1 || true
+    on_emulator && "$ADB" kill-server >/dev/null 2>&1 || true
     [ $rc -eq 0 ] && echo "[emu-e2e] ✓ PASSED"
     rm -f "$SRV_LOG" "$EMU_LOG" "$CONF" "$VERIFY"
+    device_cleanup
     exit $rc
 }
 trap cleanup EXIT
 
 # --- prereqs --------------------------------------------------------- #
 [ -f "$APK" ] || { echo "[emu-e2e] ERROR: $APK missing (gradle assembleDebug)"; exit 1; }
-[ -x "$EMULATOR" ] || { echo "[emu-e2e] ERROR: emulator not installed"; exit 1; }
+! on_emulator || [ -x "$EMULATOR" ] || { echo "[emu-e2e] ERROR: emulator not installed"; exit 1; }
 [ -n "$OPENVPN_BIN" ] || { echo "[emu-e2e] ERROR: no stock OpenVPN-compatible server >= 2.7.0"; exit 1; }
-[ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "[emu-e2e] ERROR: /dev/kvm not usable"; exit 1; }
+! on_emulator || { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { echo "[emu-e2e] ERROR: /dev/kvm not usable"; exit 1; }
 [ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
 
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 ip link set lo up
+device_setup
 # a host living BEHIND the server (local on the server, inside the pushed
 # 172.16.88.0/24 route) — the guest must reach it THROUGH the tunnel, not
 # just the server's own VPN address (guards the udco routed-forwarding fix)
@@ -136,20 +142,22 @@ echo "[emu-e2e] Starting $("$OPENVPN_BIN" --version | head -1 | awk '{print $1, 
 SRV_PID=$!
 
 # --- AVD + emulator --------------------------------------------------- #
-echo "[emu-e2e] Booting emulator (headless, KVM)..."
-"$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
-    -gpu swiftshader_indirect -no-snapshot -wipe-data \
-    >"$EMU_LOG" 2>&1 &
-EMU_PID=$!
+if on_emulator; then
+    echo "[emu-e2e] Booting emulator (headless, KVM)..."
+    "$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
+        -gpu swiftshader_indirect -no-snapshot -wipe-data \
+        >"$EMU_LOG" 2>&1 &
+    EMU_PID=$!
 
-"$ADB" start-server >/dev/null 2>&1
-deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
-until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "[emu-e2e] ERROR: boot timeout"; exit 1; }
-    kill -0 "$EMU_PID" 2>/dev/null || { echo "[emu-e2e] ERROR: emulator died"; exit 1; }
-    sleep 5
-done
-echo "[emu-e2e] Emulator booted."
+    "$ADB" start-server >/dev/null 2>&1
+    deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
+    until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+        [ "$(date +%s)" -lt "$deadline" ] || { echo "[emu-e2e] ERROR: boot timeout"; exit 1; }
+        kill -0 "$EMU_PID" 2>/dev/null || { echo "[emu-e2e] ERROR: emulator died"; exit 1; }
+        sleep 5
+    done
+    echo "[emu-e2e] Emulator booted."
+fi
 
 # --- install + consent ------------------------------------------------ #
 echo "[emu-e2e] Installing APK..."
@@ -164,7 +172,7 @@ echo "[emu-e2e] Installing APK..."
 cat > "$CONF" <<EOF
 client
 dev tun0
-remote 10.0.2.2 1194
+remote $SERVER_ADDR 1194
 peer-fingerprint $(cat "$CERTS_DIR/nodeB.fp")
 keepalive 2 20
 auth-user-pass

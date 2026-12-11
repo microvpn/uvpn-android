@@ -34,9 +34,13 @@
 
 set -euo pipefail
 
+DEVICE_PORTS="1194 1196"
+source "$(dirname "$0")/lib-device.sh"
+
 if [ -z "${UVPN_TEST_UNSHARED:-}" ]; then
     unshare -r -m -n true 2>/dev/null \
         || { echo "[mesh-e2e] ERROR: cannot create user namespaces"; exit 1; }
+    on_emulator || device_run_unshared "$0" "$@"
     export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
     export ANDROID_AVD_HOME=/tmp/uvpn-avd-home
     SDK_PRE="${ANDROID_HOME:-$HOME/Android/Sdk}"
@@ -94,23 +98,24 @@ cleanup() {
         echo; echo "=== server S log ==="; tail -25 "$SRV_LOG" 2>/dev/null || true
         echo; echo "=== mesh node L log ==="; tail -25 "$L_LOG" 2>/dev/null || true
     fi
-    "$ADB" emu kill >/dev/null 2>&1 || true
+    on_emulator && "$ADB" emu kill >/dev/null 2>&1 || true
     sleep 2
     [ -n "$EMU_PID" ] && kill "$EMU_PID" 2>/dev/null || true
     [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null || true
     [ -n "$L_PID" ] && kill "$L_PID" 2>/dev/null || true
-    "$ADB" kill-server >/dev/null 2>&1 || true
+    on_emulator && "$ADB" kill-server >/dev/null 2>&1 || true
     [ $rc -eq 0 ] && echo "[mesh-e2e] ✓ PASSED ($((SECONDS - T0))s)"
     rm -rf "$TMP"
+    device_cleanup
     exit $rc
 }
 trap cleanup EXIT
 
 # --- prereqs --------------------------------------------------------- #
 [ -f "$APK" ] || fail "$APK missing (gradle assembleDebug)"
-[ -x "$EMULATOR" ] || fail "emulator not installed"
+! on_emulator || [ -x "$EMULATOR" ] || fail "emulator not installed"
 [ -n "$OPENVPN_BIN" ] || fail "no stock OpenVPN-compatible openvpn >= 2.7.0"
-[ -r /dev/kvm ] && [ -w /dev/kvm ] || fail "/dev/kvm not usable"
+! on_emulator || { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || fail "/dev/kvm not usable"
 [ -x "$UVPN" ] || fail "$UVPN missing (build ../uvpn, or set UVPN_BIN)"
 [ -d "$LIBDCO_BUILD" ] || fail "$LIBDCO_BUILD missing (build ../libdco, or set LIBDCO_BUILD)"
 command -v python3 >/dev/null || fail "no python3"
@@ -119,6 +124,7 @@ export LD_LIBRARY_PATH="$LIBDCO_BUILD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 ip link set lo up
+device_setup
 
 # --- keys: raw Ed25519 per mesh node, a mesh-only tls-crypt key ------- #
 keypair() { # $1=prefix: sets ${1}_PRIV / ${1}_PUB
@@ -178,14 +184,14 @@ pubkey $PHONE_PUB
 <peer>
 name lnode
 pubkey $L_PUB
-remote 10.0.2.2 $L_PORT
+remote $SERVER_ADDR $L_PORT
 </peer>
 $MESH_TC
 EOF
 cat > "$TMP/srv.ovpn" <<EOF
 client
 dev tun0
-remote 10.0.2.2 1194
+remote $SERVER_ADDR 1194
 peer-fingerprint $(cat "$CERTS_DIR/nodeB.fp")
 keepalive 2 20
 <cert>
@@ -200,24 +206,26 @@ $(cat "$CERTS_DIR/tc.key")
 EOF
 
 # --- emulator --------------------------------------------------------- #
-say "Booting emulator (headless, KVM)..."
-"$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
-    -gpu swiftshader_indirect -no-snapshot -wipe-data >"$EMU_LOG" 2>&1 &
-EMU_PID=$!
-"$ADB" start-server >/dev/null 2>&1
-deadline=$(( SECONDS + BOOT_TIMEOUT ))
-until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-    [ "$SECONDS" -lt "$deadline" ] || fail "boot timeout"
-    kill -0 "$EMU_PID" 2>/dev/null || fail "emulator died"
-    sleep 5
-done
-say "Emulator booted."
-deadline=$(( SECONDS + 240 ))
-until "$ADB" shell dumpsys connectivity 2>/dev/null \
-        | grep -qE "Active default network: [0-9]+"; do
-    [ "$SECONDS" -lt "$deadline" ] || fail "no data network"
-    sleep 3
-done
+if on_emulator; then
+    say "Booting emulator (headless, KVM)..."
+    "$EMULATOR" -avd uvpntest -no-window -no-audio -no-boot-anim \
+        -gpu swiftshader_indirect -no-snapshot -wipe-data >"$EMU_LOG" 2>&1 &
+    EMU_PID=$!
+    "$ADB" start-server >/dev/null 2>&1
+    deadline=$(( SECONDS + BOOT_TIMEOUT ))
+    until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+        [ "$SECONDS" -lt "$deadline" ] || fail "boot timeout"
+        kill -0 "$EMU_PID" 2>/dev/null || fail "emulator died"
+        sleep 5
+    done
+    say "Emulator booted."
+    deadline=$(( SECONDS + 240 ))
+    until "$ADB" shell dumpsys connectivity 2>/dev/null \
+            | grep -qE "Active default network: [0-9]+"; do
+        [ "$SECONDS" -lt "$deadline" ] || fail "no data network"
+        sleep 3
+    done
+fi
 
 "$ADB" install -r "$APK" >/dev/null
 "$ADB" shell appops set io.uvpn.android ACTIVATE_VPN allow
