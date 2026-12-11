@@ -2,6 +2,7 @@
 package io.uvpn.android
 
 import android.util.Log
+import java.io.File
 
 /**
  * JNI surface of the uvpn core (libuvpn.so).
@@ -18,6 +19,10 @@ object UvpnNative {
     interface Listener {
         fun onLog(line: String)
         fun onSocketCreated(fd: Int)
+        /** The tun's own address of each family, once at startup: the
+         *  profile's static (mesh) address, else a placeholder.  Every
+         *  address [onAddrAdd] reports besides these is routed, not added. */
+        fun onTunAddress(v4: String, v6: String)
         fun onAddrAdd(addr: String, prefixLen: Int)
         fun onRouteAdd(dst: String, prefixLen: Int)
         fun onAddrDel(addr: String, prefixLen: Int)
@@ -60,6 +65,37 @@ object UvpnNative {
     /** Answer a pending crtext challenge: the plaintext code the user typed. */
     external fun crResponse(text: String)
 
+    private external fun nativeCheckConfig(configPath: String): String?
+
+    /** The core's verdict on a config: [ok], and its errors and warnings. */
+    data class Check(val ok: Boolean, val messages: List<String>)
+
+    /** Check the config file @f as the engine would load it, without
+     *  starting anything (safe while the engine runs). */
+    fun checkConfigFile(f: File): Check {
+        val r = nativeCheckConfig(f.absolutePath)
+            ?: return Check(false, listOf("uvpn: config check failed"))
+        val msgs = r.substringAfter('\n').lines()
+            .map { it.trimEnd() }.filter { it.isNotEmpty() }
+        return Check(r.startsWith("0"), msgs)
+    }
+
+    /**
+     * Check config @text (see [checkConfigFile]).  It may hold keys and
+     * credentials: the file the core reads is private to the app (@dir, the
+     * files dir), named like the engine's per-profile files so a sweep after
+     * a process kill removes it, and deleted before returning.
+     */
+    fun checkConfig(text: String, dir: File): Check {
+        val f = File.createTempFile("conn-check-", ".conf", dir)
+        try {
+            f.writeText(text)
+            return checkConfigFile(f)
+        } finally {
+            f.delete()
+        }
+    }
+
     // --- called from native (uvpn thread) ---
     //
     // Every callback runs [guard]ed: a Throwable escaping into native code
@@ -83,6 +119,11 @@ object UvpnNative {
     @JvmStatic
     fun onSocketCreated(fd: Int) = guard("onSocketCreated") {
         listener?.onSocketCreated(fd)
+    }
+
+    @JvmStatic
+    fun onTunAddress(v4: String, v6: String) = guard("onTunAddress") {
+        listener?.onTunAddress(v4, v6)
     }
 
     @JvmStatic

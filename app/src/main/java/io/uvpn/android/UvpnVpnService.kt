@@ -54,16 +54,17 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         private const val CHANNEL = "uvpn"
         private const val MTU = 1416 // mirrors the native data plane
         private const val MAX_SERVERS = 16 // uvpn MAX_REMOTES
-        // The tun's single fixed source address per family; the native data
-        // plane source-NATs it to each server's own assigned address, so all
-        // servers are symmetric and any one can be removed live.  Internal
-        // only (never on the wire).  MUST match uvpn's UVPN_MT_PLACEHOLDER4/6.
-        private const val PLACEHOLDER_V4 = "192.0.0.8"      // RFC 7600 dummy
-        private const val PLACEHOLDER_V6 = "fd00:6e:706e::1"
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var tunInterface: ParcelFileDescriptor? = null
+    // The tun's single address per family, as the engine reports it at
+    // startup: the profile's static (mesh) address, else a placeholder.  The
+    // native data plane source-NATs each server's traffic from it to that
+    // server's own address, so servers stay independent of each other and of
+    // the mesh, and any one can be removed live.
+    @Volatile private var tunAddr4: String? = null
+    @Volatile private var tunAddr6: String? = null
     private val addrs = mutableListOf<Pair<String, Int>>()
     private val routes = mutableListOf<Pair<String, Int>>()
     private val dnsServers = mutableListOf<String>()
@@ -478,6 +479,11 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             log("uvpn: WARNING: protect($fd) failed")
     }
 
+    override fun onTunAddress(v4: String, v6: String) {
+        tunAddr4 = v4
+        tunAddr6 = v6
+    }
+
     override fun onAddrAdd(addr: String, prefixLen: Int) {
         synchronized(addrs) { addrs.add(addr to prefixLen) }
     }
@@ -611,16 +617,22 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         }
         val haveV4 = addrIps.any { it.first.address.size == 4 }
         val haveV6 = addrIps.any { it.first.address.size == 16 }
-        // The VpnService device cannot set a per-route source, so with several
-        // servers the OS would source all traffic from one address and the
-        // other servers would drop it.  Give the tun a single FIXED placeholder
-        // address per family and route every server's subnet into it; the
-        // native data plane source-NATs from the placeholder to each server's
-        // own assigned address (dco_peer_set_snat).  All servers are thus
-        // symmetric, so any one can be removed live.
-        if (haveV4) builder.addAddress(PLACEHOLDER_V4, 32)
-        if (haveV6) builder.addAddress(PLACEHOLDER_V6, 128)
-        addrIps.forEach { (ip, plen) -> route("server subnet", ip, plen) }
+        // The VpnService device cannot set a per-route source, so it carries
+        // ONE address per family, the engine's (the static mesh address, else
+        // a placeholder), and every other reported address is routed into it:
+        // the data plane source-NATs a server's traffic from the tun's address
+        // to that server's own (dco_peer_set_snat).  The tun's address itself
+        // is never routed.
+        val tun4 = tunAddr4?.let { IpLiteral.parse(it) }
+        val tun6 = tunAddr6?.let { IpLiteral.parse(it) }
+        if (haveV4 && tun4 == null || haveV6 && tun6 == null) {
+            log("uvpn: configured before the tun address was reported, ignoring")
+            return
+        }
+        if (haveV4) builder.addAddress(tun4!!, 32)
+        if (haveV6) builder.addAddress(tun6!!, 128)
+        addrIps.filter { (ip, plen) -> !(plen == IpLiteral.maxPrefix(ip) && (ip == tun4 || ip == tun6)) }
+            .forEach { (ip, plen) -> route("server subnet", ip, plen) }
         // redirect-gateway: default route per requested family (server may
         // push e.g. "!ipv4 ipv6"), gated on having that family's address
         val redirect4 = redirectGw4 && haveV4

@@ -12,12 +12,15 @@
  *                      sessions send the EXIT notify, callbacks stop
  *   attachTunFd(fd)    ldco_userspace_attach_tun_fd() — called by the
  *                      service with VpnService.establish().detachFd()
+ *   checkConfig(path)  uvpn_check_config(): validate a config as a start
+ *                      would, without starting anything (any thread)
  *
  * Callbacks up into UvpnNative (all static methods):
  *   onLog(line)            every log line (also mirrored to logcat)
  *   onSocketCreated(fd)    a UDP transport socket was bound — the service
  *                          MUST VpnService.protect() it
- *   onAddrAdd(addr, plen)  address for the tun (pushed or static)
+ *   onTunAddress(v4, v6)   the tun's own address per family, at startup
+ *   onAddrAdd(addr, plen)  address reported (pushed or static): routed
  *   onRouteAdd(dst, plen)  route via the tun (e.g. pushed gateway)
  *   onStopped()            uvpn_main() returned
  *
@@ -44,18 +47,20 @@
 #include "platform.h"
 
 #define LOG_TAG "uvpn"
+#define CHECK_OUT_LEN 32768 /* a config check's messages */
 
 int uvpn_main(int argc, char **argv);
 void uvpn_request_stop(void);
 void uvpn_request_reload(void);
 void uvpn_submit_cr_response(const char *text);
+int uvpn_check_config(const char *path, char *out, size_t outlen);
 
 static JavaVM *g_vm;
 static jclass g_cls; /* io.uvpn.android.UvpnNative (global ref) */
 static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
 	g_on_addr_del, g_on_route_del, g_on_dns_add, g_on_redirect_gw,
 	g_on_configured, g_on_server_info, g_on_stats, g_on_peer_status,
-	g_on_auth_pending, g_on_stopped;
+	g_on_auth_pending, g_on_stopped, g_on_tun_address;
 
 static pthread_t g_thread;
 static int g_running;
@@ -283,6 +288,33 @@ static void cb_configured(const char *ifname)
 	jni_check(env, "onConfigured");
 }
 
+/* The one address of each family the tun must carry: every other
+ * reported address is a server's, routed into the tun, and uvpn source-NATs
+ * that server's traffic from these.
+ */
+static void cb_tun_address(const char *ifname, const char *v4, const char *v6)
+{
+	(void)ifname;
+
+	JNIEnv *env = jni_env();
+
+	if (!env)
+		return;
+
+	jstring j4 = new_jstring(env, v4);
+	jstring j6 = j4 ? new_jstring(env, v6) : NULL;
+
+	if (j4 && j6) {
+		(*env)->CallStaticVoidMethod(env, g_cls, g_on_tun_address, j4,
+					     j6);
+		jni_check(env, "onTunAddress");
+	}
+	if (j6)
+		(*env)->DeleteLocalRef(env, j6);
+	if (j4)
+		(*env)->DeleteLocalRef(env, j4);
+}
+
 static void cb_server_info(const char *server, const char *addr,
 			   const char *routes, const char *dns)
 {
@@ -424,6 +456,7 @@ static const struct platform_ops jni_ops = {
 	.dns_add = cb_dns_add,
 	.redirect_gateway = cb_redirect_gateway,
 	.configured = cb_configured,
+	.tun_address = cb_tun_address,
 	.server_info = cb_server_info,
 	.stats = cb_stats,
 	.peer_status = cb_peer_status,
@@ -506,7 +539,7 @@ JNIEXPORT void JNICALL Java_io_uvpn_android_UvpnNative_stop(JNIEnv *env,
 
 /* Ask the running engine to re-read its config file and reconcile the server
  * set (add/remove remotes) without disturbing unchanged sessions.  The
- * service rewrites uvpn.conf first (a merged multi-<connection> config).
+ * service rewrites uvpn.conf first.
  */
 JNIEXPORT void JNICALL Java_io_uvpn_android_UvpnNative_reload(JNIEnv *env,
 							      jclass cls)
@@ -536,6 +569,33 @@ JNIEXPORT void JNICALL Java_io_uvpn_android_UvpnNative_crResponse(
 		uvpn_submit_cr_response(s);
 		(*env)->ReleaseStringUTFChars(env, text, s);
 	}
+}
+
+/*
+ * Validate the config file @config_path without running it.  Returns the
+ * verdict and the core's messages as "0\n<messages>" (valid) or
+ * "1\n<messages>" (invalid); UvpnNative.checkConfig() decodes it.
+ */
+JNIEXPORT jstring JNICALL Java_io_uvpn_android_UvpnNative_nativeCheckConfig(
+	JNIEnv *env, jclass cls, jstring config_path)
+{
+	(void)cls;
+
+	const char *path = (*env)->GetStringUTFChars(env, config_path, NULL);
+	char *out = malloc(CHECK_OUT_LEN + 2);
+	jstring ret = NULL;
+
+	if (path && out) {
+		int rc = uvpn_check_config(path, out + 2, CHECK_OUT_LEN);
+
+		out[0] = rc == 0 ? '0' : '1';
+		out[1] = '\n';
+		ret = new_jstring(env, out);
+	}
+	if (path)
+		(*env)->ReleaseStringUTFChars(env, config_path, path);
+	free(out);
+	return ret;
 }
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
@@ -583,11 +643,14 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 		"(Ljava/lang/String;Ljava/lang/String;I)V");
 	g_on_stopped = (*env)->GetStaticMethodID(env, g_cls, "onStopped",
 						 "()V");
+	g_on_tun_address = (*env)->GetStaticMethodID(
+		env, g_cls, "onTunAddress",
+		"(Ljava/lang/String;Ljava/lang/String;)V");
 	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||
 	    !g_on_addr_del || !g_on_route_del || !g_on_dns_add ||
 	    !g_on_redirect_gw || !g_on_configured || !g_on_server_info ||
 	    !g_on_stats || !g_on_peer_status || !g_on_auth_pending ||
-	    !g_on_stopped)
+	    !g_on_stopped || !g_on_tun_address)
 		return JNI_ERR;
 
 	return JNI_VERSION_1_6;
