@@ -41,9 +41,9 @@ SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 ADB="$SDK/platform-tools/adb"
 EMULATOR="$SDK/emulator/emulator"
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
-CERTS_DIR="${CERTS_DIR:-$ROOT/../uvpn/test/certs}"
+CERTS_DIR="${CERTS_DIR:-$ROOT/external/uvpn/test/certs}"
 
-source "$ROOT/../uvpn/test/lib-openvpn.sh"
+source "$ROOT/external/uvpn/test/lib-openvpn.sh"
 OPENVPN_BIN="$(openvpn_pick "${OPENVPN_BIN:-}" || true)"
 
 BOOT_TIMEOUT=300
@@ -82,7 +82,7 @@ trap cleanup EXIT
 ! on_emulator || [ -x "$EMULATOR" ] || { echo "[ms-e2e] ERROR: emulator not installed"; exit 1; }
 [ -n "$OPENVPN_BIN" ] || { echo "[ms-e2e] ERROR: no stock OpenVPN-compatible server >= 2.7.0"; exit 1; }
 ! on_emulator || { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || { echo "[ms-e2e] ERROR: /dev/kvm not usable"; exit 1; }
-[ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
+[ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/external/uvpn/test/gen-certs.sh"
 
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 ip link set lo up

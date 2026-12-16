@@ -3,7 +3,7 @@
 # libuvpn.so for Android: the uvpn core + libdco's userspace data plane
 # (udco) + the JNI bridge, linked against static OpenSSL.
 #
-# Sources come from the sibling checkouts of uvpn and libdco (override
+# Sources come from the uvpn and libdco submodules under external/ (override
 # with -DUVPN_ROOT=... / -DLIBDCO_ROOT=...); OpenSSL comes from
 # uvpn-android/prebuilt/<abi>/ (scripts/build-openssl-android.sh).
 
@@ -11,18 +11,26 @@ cmake_minimum_required(VERSION 3.22)
 project(uvpn-android C)
 
 get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
-set(UVPN_ROOT   "${REPO_ROOT}/../uvpn"   CACHE PATH "uvpn checkout")
-set(LIBDCO_ROOT "${REPO_ROOT}/../libdco" CACHE PATH "libdco checkout")
+# a build tree set up before the submodules still caches the sibling
+# checkouts that were the default then: back to the submodules
+if(UVPN_ROOT STREQUAL "${REPO_ROOT}/../uvpn")
+    unset(UVPN_ROOT CACHE)
+endif()
+if(LIBDCO_ROOT STREQUAL "${REPO_ROOT}/../libdco")
+    unset(LIBDCO_ROOT CACHE)
+endif()
+set(UVPN_ROOT   "${REPO_ROOT}/external/uvpn"   CACHE PATH "uvpn checkout")
+set(LIBDCO_ROOT "${REPO_ROOT}/external/libdco" CACHE PATH "libdco checkout")
 set(OPENSSL_DIR "${REPO_ROOT}/prebuilt/${ANDROID_ABI}")
 
 if(NOT EXISTS "${UVPN_ROOT}/src/main.c")
-    message(FATAL_ERROR "uvpn sources not found at ${UVPN_ROOT}")
+    message(FATAL_ERROR "uvpn sources not found at ${UVPN_ROOT} (git submodule update --init)")
 endif()
 # libdco keeps its Linux event loop, sockets and tun in their own files
 # (*_linux.c) since it was split for Windows; an older libdco checkout
 # cannot build this tree
 if(NOT EXISTS "${LIBDCO_ROOT}/src/socket_linux.c")
-    message(FATAL_ERROR "libdco sources not found at ${LIBDCO_ROOT}, or too old (no src/socket_linux.c)")
+    message(FATAL_ERROR "libdco sources not found at ${LIBDCO_ROOT} (git submodule update --init), or too old (no src/socket_linux.c)")
 endif()
 if(NOT EXISTS "${OPENSSL_DIR}/lib/libcrypto.a")
     message(FATAL_ERROR "OpenSSL for ${ANDROID_ABI} not found — run scripts/build-openssl-android.sh")

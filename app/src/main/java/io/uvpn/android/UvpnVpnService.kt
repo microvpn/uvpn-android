@@ -20,8 +20,8 @@ import android.util.Log
 import java.io.File
 
 /**
- * The VpnService side of uvpn's embedding contract (see ../uvpn's
- * platform.h):
+ * The VpnService side of uvpn's embedding contract (see external/uvpn's
+ * src/platform.h):
  *
  *  - the native engine starts in managed-tun mode without a tun fd
  *  - every transport socket it binds is protect()ed (onSocketCreated)

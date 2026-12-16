@@ -26,9 +26,10 @@
 #      base and SRV as a <pull> server; both work; DISCONNECT, S gets EXIT.
 #
 # Fully unprivileged.  Needs, besides what emulator-e2e-test.sh needs, the
-# Linux uvpn build (../uvpn/build/uvpn, or UVPN_BIN) with the libdco build
-# (../libdco/build, or LIBDCO_BUILD) for its userspace data plane, and
-# python3 for the source-address probes.
+# Linux builds of the uvpn and libdco submodules (scripts/build-linux.sh:
+# external/uvpn/build/uvpn, or UVPN_BIN, with external/libdco/build, or
+# LIBDCO_BUILD, for its userspace data plane), and python3 for the
+# source-address probes.
 #
 # Usage:  bash scripts/emulator-mesh-e2e-test.sh
 
@@ -61,11 +62,11 @@ SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 ADB="$SDK/platform-tools/adb"
 EMULATOR="$SDK/emulator/emulator"
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
-CERTS_DIR="${CERTS_DIR:-$ROOT/../uvpn/test/certs}"
-UVPN="${UVPN_BIN:-$ROOT/../uvpn/build/uvpn}"
-LIBDCO_BUILD="${LIBDCO_BUILD:-$ROOT/../libdco/build}"
+CERTS_DIR="${CERTS_DIR:-$ROOT/external/uvpn/test/certs}"
+UVPN="${UVPN_BIN:-$ROOT/external/uvpn/build/uvpn}"
+LIBDCO_BUILD="${LIBDCO_BUILD:-$ROOT/external/libdco/build}"
 
-source "$ROOT/../uvpn/test/lib-openvpn.sh"
+source "$ROOT/external/uvpn/test/lib-openvpn.sh"
 OPENVPN_BIN="$(openvpn_pick "${OPENVPN_BIN:-}" || true)"
 
 SRV_NET=10.8.0.0
@@ -117,10 +118,10 @@ trap cleanup EXIT
 ! on_emulator || [ -x "$EMULATOR" ] || fail "emulator not installed"
 [ -n "$OPENVPN_BIN" ] || fail "no stock OpenVPN-compatible openvpn >= 2.7.0"
 ! on_emulator || { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || fail "/dev/kvm not usable"
-[ -x "$UVPN" ] || fail "$UVPN missing (build ../uvpn, or set UVPN_BIN)"
-[ -d "$LIBDCO_BUILD" ] || fail "$LIBDCO_BUILD missing (build ../libdco, or set LIBDCO_BUILD)"
+[ -x "$UVPN" ] || fail "$UVPN missing (run scripts/build-linux.sh, or set UVPN_BIN)"
+[ -d "$LIBDCO_BUILD" ] || fail "$LIBDCO_BUILD missing (run scripts/build-linux.sh, or set LIBDCO_BUILD)"
 command -v python3 >/dev/null || fail "no python3"
-[ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/../uvpn/test/gen-certs.sh"
+[ -f "$CERTS_DIR/nodeA.crt" ] || bash "$ROOT/external/uvpn/test/gen-certs.sh"
 export LD_LIBRARY_PATH="$LIBDCO_BUILD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 mount -t tmpfs tmpfs /run 2>/dev/null || true

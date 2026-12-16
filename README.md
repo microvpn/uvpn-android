@@ -32,17 +32,19 @@ session.
 
 ## Building
 
-Check out uvpn and libdco next to this repository; the build takes their
-sources from `../uvpn` and `../libdco`:
+uvpn and libdco are submodules under `external/`, each pinned to the commit
+this app is built and tested with:
 
 ```sh
-git clone https://github.com/microvpn/libdco.git
-git clone https://github.com/microvpn/uvpn.git
-git clone https://github.com/microvpn/uvpn-android.git
+git clone --recurse-submodules https://github.com/microvpn/uvpn-android.git
 cd uvpn-android
+# or, in an existing clone: git submodule update --init
 ```
 
-Build their `main` branches together: the three repositories move in step.
+To move to newer uvpn or libdco, check out the wanted commit in
+`external/uvpn` or `external/libdco` (`git submodule update --remote` takes
+their `main`), build and test, and commit the new pin. `-DUVPN_ROOT=` and
+`-DLIBDCO_ROOT=` point CMake at other checkouts instead.
 
 Needs the Android SDK (platform 36, build-tools 36), NDK 27 and CMake 3.22
 (all via `sdkmanager`), JDK 17 or later, and Gradle 9.1 or later installed
@@ -71,6 +73,7 @@ user namespace. They need `/dev/kvm` and the
 ```sh
 bash scripts/emulator-e2e-test.sh              # one server: auth, routes, DNS, ping, disconnect
 bash scripts/emulator-multiserver-e2e-test.sh  # two servers in one session
+bash scripts/build-linux.sh                    # once: uvpn + libdco for Linux, the mesh test's peer
 bash scripts/emulator-mesh-e2e-test.sh         # a mesh profile
 bash scripts/ci.sh                             # build + e2e (SKIP_EMULATOR=1 to only build)
 ```

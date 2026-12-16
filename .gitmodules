@@ -1,0 +1,8 @@
+[submodule "external/libdco"]
+	path = external/libdco
+	url = https://github.com/microvpn/libdco.git
+	ignore = untracked
+[submodule "external/uvpn"]
+	path = external/uvpn
+	url = https://github.com/microvpn/uvpn.git
+	ignore = untracked
