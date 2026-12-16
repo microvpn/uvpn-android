@@ -13,11 +13,10 @@ import java.util.Locale
  */
 object UvpnState {
 
+    /** The session's traffic: every peer's counters and rates, summed. */
     data class Stats(
         val rxBytes: Long,
         val txBytes: Long,
-        val rxPkts: Long,
-        val txPkts: Long,
         val rxRate: Long, // bytes/s since the previous sample
         val txRate: Long,
     )
@@ -40,7 +39,8 @@ object UvpnState {
         val timeoutSecs: Int,
     )
 
-    /** What one server pushed: shown in its peer row's details. */
+    /** One peer's addresses and what its server pushed: shown in its peer
+     *  row's details. */
     data class ServerInfo(
         val server: String,
         val profile: String, // profile the server came from (falls back to server)
@@ -128,7 +128,7 @@ object UvpnState {
     const val HISTORY_MS = 60_000L
     private val history = ArrayDeque<RateSample>()
 
-    /** A new stats poll: publish it and keep its rates for the graph. */
+    /** A new peer status poll: publish it and keep its rates for the graph. */
     fun pushStats(st: Stats, nowMs: Long) {
         synchronized(history) {
             history.addLast(RateSample(nowMs, st.rxRate, st.txRate))

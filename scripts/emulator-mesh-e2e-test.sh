@@ -71,6 +71,7 @@ OPENVPN_BIN="$(openvpn_pick "${OPENVPN_BIN:-}" || true)"
 SRV_NET=10.8.0.0
 SRV_VPN=10.8.0.1          # S's own VPN address
 SRV_PUSHED=10.8.0.2       # first pool address: what S pushes to the phone
+SRV_NET=10.8.0.0/24       # S's subnet, routed into the tun
 L_VPN=10.89.0.1           # L's static mesh address
 PHONE_VPN=10.89.0.2       # the phone's static mesh address
 L_PORT=1196
@@ -372,7 +373,8 @@ say "A3. Adding SRV to the live mesh session..."
 t=$SECONDS
 ctl ADD SRV
 wait_file "Peer Connection Initiated" "$SRV_LOG" 1 "S to connect after ADD"
-wait_log "tun re-established and attached .*$SRV_PUSHED/" "the tun to carry S's address"
+wait_log "tun re-established and attached .*$SRV_NET" "the tun to route S's subnet"
+wait_log "server .* at $SRV_PUSHED/24" "S's pushed address to be reported"
 svc_log | grep -q "adding server .* to the session" || fail "no 'adding server' log"
 svc_log | grep -q "reload: reconciling topology" || fail "ADD did not reload"
 svc_log | grep -q "engine stopped" && fail "the engine restarted on ADD SRV (must be live)"
@@ -393,8 +395,8 @@ ctl REMOVE SRV
 wait_log "reload: removing" "the reload to remove S" 20
 wait_log "tun re-established" "the tun to shrink" 20
 svc_log | grep "tun re-established" | tail -1 | sed 's/^/  /'
-svc_log | grep "tun re-established" | tail -1 | grep -q "$SRV_PUSHED/" \
-    && fail "the removed server's address is still on the tun"
+svc_log | grep "tun re-established" | tail -1 | grep -q "$SRV_NET" \
+    && fail "the removed server's subnet is still routed into the tun"
 svc_log | grep -q "engine stopped" && fail "the engine restarted on REMOVE SRV (must be live)"
 [ "$(l_ups)" = 1 ] || fail "L's session bounced during REMOVE SRV ($(l_ups) ups)"
 mesh_ok "after REMOVE"
@@ -430,7 +432,7 @@ wait_log "adding MESH to the session, which restarts" "the mesh-add restart"
 wait_log "engine stopped" "the old engine to stop"
 wait_log "tun established and attached .*$PHONE_VPN/" "the restarted tun on $PHONE_VPN"
 wait_file "Peer Connection Initiated" "$SRV_LOG" $((n0 + 2)) "S to reconnect as a <pull> server"
-wait_log "tun re-established and attached .*$SRV_PUSHED/" "the tun to carry S's address again"
+wait_log "tun re-established and attached .*$SRV_NET" "the tun to route S's subnet again"
 wait_file "phone: peer [0-9]+ .*is up" "$L_LOG" $((l0 + 1)) "L to see the phone again"
 svc_log | grep "tun re-established" | tail -1 | sed 's/^/  /'
 srv_ok "mesh added to SRV"

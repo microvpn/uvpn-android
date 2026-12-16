@@ -222,9 +222,15 @@ echo "[emu-e2e] App: VpnService established, fd attached to udco."
 "$ADB" logcat -d | grep "tun established" | grep -q "dns 10.99.0.1" \
     || { echo "[emu-e2e] ERROR: pushed DNS missing from the established device"; exit 1; }
 # the pushed DNS must be ROUTED into the tunnel (Android ignores an
-# unrouted VPN DNS) — the establish line lists it as a host route
-"$ADB" logcat -d | grep "tun established" | grep -q "10.99.0.1/32" \
+# unrouted VPN DNS): the server's subnet, routed into it, covers it
+"$ADB" logcat -d | grep "tun established" | grep -q "10.99.0.0/24" \
     || { echo "[emu-e2e] ERROR: pushed DNS not routed through the tunnel"; exit 1; }
+# the address the server pushed, reported with the peer
+deadline=$(( $(date +%s) + 10 ))
+until "$ADB" logcat -d 2>/dev/null | grep -q "server .* at 10.99.0.2/24"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[emu-e2e] ERROR: the server's pushed address was not reported"; exit 1; }
+    sleep 1
+done
 echo "[emu-e2e] Authenticated (user/pass) with pushed route + DNS applied."
 
 # the pushed DNS must be registered as the VPN network's resolver

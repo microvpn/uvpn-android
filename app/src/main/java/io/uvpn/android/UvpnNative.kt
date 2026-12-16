@@ -10,8 +10,8 @@ import java.io.File
  * Lifecycle: [start] spawns the native engine thread in managed-tun mode;
  * the engine reports its needs through the static callbacks below, which
  * fire ON THE NATIVE THREAD; [listener] (the running [UvpnVpnService])
- * reacts: protect() transport sockets, collect address/route, establish()
- * the VPN interface and hand the fd back via [attachTunFd].  [stop] asks
+ * reacts: protect() transport sockets, establish() the VPN interface for
+ * each set of network settings and hand the fd back via [attachTunFd].  [stop] asks
  * the engine to exit cleanly (peers get the OpenVPN-compatible EXIT notify).
  */
 object UvpnNative {
@@ -19,24 +19,13 @@ object UvpnNative {
     interface Listener {
         fun onLog(line: String)
         fun onSocketCreated(fd: Int)
-        /** The tun's own address of each family, once at startup: the
-         *  profile's static (mesh) address, else a placeholder.  Every
-         *  address [onAddrAdd] reports besides these is routed, not added. */
-        fun onTunAddress(v4: String, v6: String)
-        fun onAddrAdd(addr: String, prefixLen: Int)
-        fun onRouteAdd(dst: String, prefixLen: Int)
-        fun onAddrDel(addr: String, prefixLen: Int)
-        fun onRouteDel(dst: String, prefixLen: Int)
-        /** A pushed DNS server, for the space-separated [domains], or for
-         *  all names when [domains] is empty. */
-        fun onDnsAdd(addr: String, domains: String)
-        fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean)
-        fun onConfigured()
-        /** One server's pushed config (space-separated tokens), so the UI can
-         *  show a section per connected server. */
-        fun onServerInfo(server: String, addr: String, routes: String, dns: String)
-        fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long)
-        /** Every peer's state, with each stats poll. */
+        /**
+         * The network settings now, whole, in [NetSet]'s text form: apply
+         * them (establish() and [attachTunFd], on this thread) and return 0,
+         * or -1 having kept the device as it was.
+         */
+        fun onCommit(set: String): Int
+        /** Every peer's state, every few seconds. */
         fun onPeerStatus(peers: List<PeerStatus>)
         /**
          * Server requested off-band auth.  [extra] is the raw INFO_PRE
@@ -124,53 +113,10 @@ object UvpnNative {
     }
 
     @JvmStatic
-    fun onTunAddress(v4: String, v6: String) = guard("onTunAddress") {
-        listener?.onTunAddress(v4, v6)
-    }
-
-    @JvmStatic
-    fun onAddrAdd(addr: String, prefixLen: Int) = guard("onAddrAdd") {
-        listener?.onAddrAdd(addr, prefixLen)
-    }
-
-    @JvmStatic
-    fun onRouteAdd(dst: String, prefixLen: Int) = guard("onRouteAdd") {
-        listener?.onRouteAdd(dst, prefixLen)
-    }
-
-    @JvmStatic
-    fun onAddrDel(addr: String, prefixLen: Int) = guard("onAddrDel") {
-        listener?.onAddrDel(addr, prefixLen)
-    }
-
-    @JvmStatic
-    fun onRouteDel(dst: String, prefixLen: Int) = guard("onRouteDel") {
-        listener?.onRouteDel(dst, prefixLen)
-    }
-
-    @JvmStatic
-    fun onDnsAdd(addr: String, domains: String) = guard("onDnsAdd") {
-        listener?.onDnsAdd(addr, domains)
-    }
-
-    @JvmStatic
-    fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean) = guard("onRedirectGateway") {
-        listener?.onRedirectGateway(ipv4, ipv6)
-    }
-
-    @JvmStatic
-    fun onConfigured() = guard("onConfigured") {
-        listener?.onConfigured()
-    }
-
-    @JvmStatic
-    fun onServerInfo(server: String, addr: String, routes: String, dns: String) = guard("onServerInfo") {
-        listener?.onServerInfo(server, addr, routes, dns)
-    }
-
-    @JvmStatic
-    fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long) = guard("onStats") {
-        listener?.onStats(rxBytes, txBytes, rxPkts, txPkts)
+    fun onCommit(set: String): Int {
+        var ret = -1
+        guard("onCommit") { ret = listener?.onCommit(set) ?: -1 }
+        return ret
     }
 
     @JvmStatic
@@ -190,7 +136,9 @@ object UvpnNative {
 }
 
 /** One peer as the engine reports it: a server we pull from or a mesh
- *  peer.  Its counters restart from 0 when it reconnects. */
+ *  peer.  Its counters restart from 0 when it reconnects.  While up: its
+ *  addresses ("addr/prefix", a server's pushed ones, a mesh peer's VPN
+ *  ones) and what a server pushed. */
 data class PeerStatus(
     val name: String,
     val remote: String,
@@ -203,6 +151,10 @@ data class PeerStatus(
     val retrySecs: Long,
     val rxBytes: Long,
     val txBytes: Long,
+    val addrs: List<String> = emptyList(),
+    val dns: List<String> = emptyList(),
+    val domains: List<String> = emptyList(),
+    val routes: List<String> = emptyList(),
 ) {
     enum class State { DOWN, CONNECTING, UP }
 
@@ -211,12 +163,14 @@ data class PeerStatus(
         fun parse(line: String): PeerStatus? {
             val f = line.split('\t')
             if (f.size < 11) return null
+            fun list(i: Int) = f.getOrNull(i)?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
             return PeerStatus(
                 name = f[0], remote = f[1], proto = f[2],
                 state = State.entries.getOrNull(f[3].toIntOrNull() ?: -1) ?: return null,
                 server = f[4] == "1", redirect4 = f[5] == "1", redirect6 = f[6] == "1",
                 uptimeSecs = f[7].toLongOrNull() ?: 0, retrySecs = f[8].toLongOrNull() ?: 0,
                 rxBytes = f[9].toLongOrNull() ?: 0, txBytes = f[10].toLongOrNull() ?: 0,
+                addrs = list(11), dns = list(12), domains = list(13), routes = list(14),
             )
         }
     }

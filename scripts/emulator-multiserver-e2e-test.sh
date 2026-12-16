@@ -232,15 +232,22 @@ echo "[ms-e2e] Server 2 (no ML-KEM) reached with \"Allow non-PQC handshake\"; se
 [ "$(grep -c "Peer Connection Initiated" "$S1_LOG")" = 1 ] \
     || { echo "[ms-e2e] ERROR: server 1 session bounced during add"; exit 1; }
 
-# the tun must be re-established with BOTH servers' addresses
+# the tun must be re-established routing BOTH servers' subnets
 deadline=$(( $(date +%s) + 20 ))
-until "$ADB" logcat -d 2>/dev/null | grep "tun re-established" | grep -q "10.98.0.2"; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: tun not re-established with server 2 address"; exit 1; }
+until "$ADB" logcat -d 2>/dev/null | grep "tun re-established" | grep -q "10.98.0.0/24"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: tun not re-established with server 2 subnet"; exit 1; }
     sleep 2
 done
-"$ADB" logcat -d | grep "tun re-established" | grep -q "10.99.0.2" \
-    || { echo "[ms-e2e] ERROR: re-established tun dropped server 1 address"; exit 1; }
-echo "[ms-e2e] Tun re-established with BOTH addresses (10.99.0.2 + 10.98.0.2)."
+"$ADB" logcat -d | grep "tun re-established" | tail -1 | grep -q "10.99.0.0/24" \
+    || { echo "[ms-e2e] ERROR: re-established tun dropped server 1 subnet"; exit 1; }
+deadline=$(( $(date +%s) + 10 ))
+until "$ADB" logcat -d 2>/dev/null | grep -q "server .* at 10.98.0.2/24"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: server 2's pushed address not reported"; exit 1; }
+    sleep 1
+done
+"$ADB" logcat -d | grep -q "server .* at 10.99.0.2/24" \
+    || { echo "[ms-e2e] ERROR: server 1's pushed address not reported"; exit 1; }
+echo "[ms-e2e] Tun re-established with BOTH subnets; servers at 10.99.0.2 + 10.98.0.2."
 
 # server 2's domain-scoped DNS server is logged and left out of the device
 "$ADB" logcat -d | grep -q "ignoring DNS server 10.98.0.53 for corp.example" \
@@ -286,12 +293,12 @@ done
     || { echo "[ms-e2e] ERROR: server 2 bounced while removing server 1"; exit 1; }
 
 deadline=$(( $(date +%s) + 20 ))
-until "$ADB" logcat -d 2>/dev/null | grep "tun re-established" | tail -1 | grep -q "10.98.0.2"; do
+until "$ADB" logcat -d 2>/dev/null | grep "tun re-established" | tail -1 | grep -q "10.98.0.0/24"; do
     [ "$(date +%s)" -lt "$deadline" ] || { echo "[ms-e2e] ERROR: tun not re-established after removal"; exit 1; }
     sleep 2
 done
-"$ADB" logcat -d | grep "tun re-established" | tail -1 | grep -q "10.99.0.2" \
-    && { echo "[ms-e2e] ERROR: removed server 1 address still on the tun"; exit 1; } || true
+"$ADB" logcat -d | grep "tun re-established" | tail -1 | grep -q "10\.99\.0\." \
+    && { echo "[ms-e2e] ERROR: removed server 1 still routed into the tun"; exit 1; } || true
 echo "[ms-e2e] Tun re-established without server 1, keeping server 2."
 
 dp_ping 10.98.0.1 \

@@ -25,10 +25,9 @@ import java.io.File
  *
  *  - the native engine starts in managed-tun mode without a tun fd
  *  - every transport socket it binds is protect()ed (onSocketCreated)
- *  - the tun address, address(es), routes and DNS arrive as callbacks;
- *    onConfigured signals everything is known (again on each change):
- *    Builder -> establish() -> the detached fd is attached to the RUNNING
- *    engine
+ *  - the network settings arrive whole, as a set, on each change
+ *    (onCommit): Builder -> establish() -> the detached fd is attached to
+ *    the RUNNING engine
  *  - disconnect = ask the engine to exit cleanly (the peer gets the
  *    OpenVPN-compatible EXIT notify)
  *
@@ -59,22 +58,15 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
     private var tunInterface: ParcelFileDescriptor? = null
-    // The tun's single address per family, as the engine reports it at
-    // startup: the profile's static (mesh) address, else a placeholder.  The
-    // native data plane source-NATs each server's traffic from it to that
-    // server's own address, so servers stay independent of each other and of
-    // the mesh, and any one can be removed live.
-    @Volatile private var tunAddr4: String? = null
-    @Volatile private var tunAddr6: String? = null
-    private val addrs = mutableListOf<Pair<String, Int>>()
-    private val routes = mutableListOf<Pair<String, Int>>()
-    private val dnsServers = mutableListOf<String>()
-    /** Pushed DNS servers for some domains only: not used, as a VpnService
-     *  has no per-domain resolvers; kept out of the servers' details. */
-    private val scopedDns = mutableSetOf<String>()
-    private var redirectGw4 = false
-    private var redirectGw6 = false
-    private var established = false
+    // The set the device was last established for, its addresses (one per
+    // family carried: the profile's static mesh address, else a
+    // placeholder the data plane source-NATs each server's traffic from)
+    // and the resolvers it uses.  Engine thread.
+    private var lastSet: String? = null
+    @Volatile private var tunAddrs: List<String> = emptyList()
+    @Volatile private var appliedDns: Set<java.net.InetAddress> = emptySet()
+    private var statusDetail = ""
+    @Volatile private var established = false
     private var engineRunning = false
     private var userStopped = false
     private var restartPending = false
@@ -89,26 +81,18 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     // The profiles joined into the live session (in join order; see
     // ConfigMerge.base for the one used as written), the credentials
     // prompted for them, the
-    // per-profile cred files written for the session config, and the last
-    // tun config we established (to avoid re-establishing on every
-    // per-session onConfigured re-fire).
+    // per-profile cred files written for the session config.
     private val active = mutableListOf<ConfigMerge.ActiveProfile>()
     // [active] as of its last change, for the engine thread's lookups
     @Volatile private var activeSnap: List<ConfigMerge.ActiveProfile> = emptyList()
     private val creds = HashMap<String, Pair<String, String>>()
     private var credFiles: List<File> = emptyList()
-    private var lastEstablishedKey: String? = null
-    // What each connected server pushed, keyed by its label, in join order.
-    private val serverInfo = LinkedHashMap<String, UvpnState.ServerInfo>()
 
     // per peer: the counters and time of its previous report, for its rates
     private data class PeerSample(val rx: Long, val tx: Long, val atMs: Long)
     private val peerPrev = HashMap<String, PeerSample>()
-
-    // stats: convert the engine's cumulative counters into rates
-    private var lastRxBytes = 0L
-    private var lastTxBytes = 0L
-    private var lastStatsAt = 0L
+    // per peer: the addresses last logged for it
+    private val peerAddrs = HashMap<String, List<String>>()
 
     private var connectivity: ConnectivityManager? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -247,17 +231,15 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
 
     /** Start the engine on @config, a session config from [sessionConfig]. */
     private fun startEngine(config: String) {
-        addrs.clear(); routes.clear(); dnsServers.clear()
-        synchronized(scopedDns) { scopedDns.clear() }
-        tunAddr4 = null; tunAddr6 = null
-        redirectGw4 = false; redirectGw6 = false
+        lastSet = null
+        tunAddrs = emptyList()
+        appliedDns = emptySet()
+        statusDetail = ""
         established = false
-        lastEstablishedKey = null
-        serverInfo.clear()
         connectedSinceMs = 0L
         trafficSeen = false
-        lastRxBytes = 0; lastTxBytes = 0; lastStatsAt = 0
         peerPrev.clear()
+        peerAddrs.clear()
         UvpnState.resetTraffic()
         UvpnNative.listener = this
         setState(State.CONNECTING, "handshaking")
@@ -489,17 +471,12 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         val goneCreds = creds.remove(name)
         val restart = ConfigMerge.base(active, creds)?.name != before
         val label = ConfigMerge.serverLabels(gone.config).firstOrNull() ?: name
-        val ok = applyChange(restart, if (restart) "uvpn: removing $label from the session, which restarts"
-                                      else "uvpn: removing server $label from the session") {
+        // the engine commits the settings without the gone server
+        applyChange(restart, if (restart) "uvpn: removing $label from the session, which restarts"
+                             else "uvpn: removing server $label from the session") {
             active.add(idx, gone)
             goneCreds?.let { creds[name] = it }
         }
-        if (!ok) return
-        // Forget the gone server's reported info + DNS (no native dns_del).
-        val goneKey = serverInfo.entries.firstOrNull { it.value.profile == name }?.key
-        val goneDns = goneKey?.let { serverInfo[it]?.dns }.orEmpty()
-        synchronized(dnsServers) { dnsServers.removeAll(goneDns.toSet()) }
-        goneKey?.let { serverInfo.remove(it) }
     }
 
     private fun disconnect() {
@@ -574,45 +551,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             log("uvpn: WARNING: protect($fd) failed")
     }
 
-    override fun onTunAddress(v4: String, v6: String) {
-        tunAddr4 = v4
-        tunAddr6 = v6
-    }
-
-    override fun onAddrAdd(addr: String, prefixLen: Int) {
-        synchronized(addrs) { addrs.add(addr to prefixLen) }
-    }
-
-    override fun onRouteAdd(dst: String, prefixLen: Int) {
-        synchronized(routes) { routes.add(dst to prefixLen) }
-    }
-
-    // Removal (a server dropped via reload): the engine tears the gone
-    // session down and emits del callbacks; shrink the union so the following
-    // re-established tun no longer carries the removed server.
-    override fun onAddrDel(addr: String, prefixLen: Int) {
-        synchronized(addrs) { addrs.remove(addr to prefixLen) }
-    }
-
-    override fun onRouteDel(dst: String, prefixLen: Int) {
-        synchronized(routes) { routes.remove(dst to prefixLen) }
-    }
-
-    override fun onDnsAdd(addr: String, domains: String) {
-        if (domains.isNotBlank()) {
-            synchronized(scopedDns) { scopedDns.add(addr) }
-            log("uvpn: ignoring DNS server $addr for $domains: domain-scoped DNS is not supported")
-            return
-        }
-        synchronized(scopedDns) { scopedDns.remove(addr) }
-        synchronized(dnsServers) { dnsServers.add(addr) }
-    }
-
-    override fun onRedirectGateway(ipv4: Boolean, ipv6: Boolean) {
-        redirectGw4 = ipv4
-        redirectGw6 = ipv6
-    }
-
     override fun onAuthPending(peer: String, extra: String, timeoutSecs: Int) {
         // Surface the off-band auth request to the UI, which opens a browser
         // (WEB_AUTH/OPEN_URL) or prompts for a code (CR_TEXT -> crResponse).
@@ -622,14 +560,6 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         } ?: "unknown"
         log("uvpn: off-band authentication required ($kind, ${timeoutSecs}s)")
         UvpnState.authPending.postValue(UvpnState.AuthPending(extra, timeoutSecs))
-    }
-
-    override fun onServerInfo(server: String, addr: String, routes: String, dns: String) {
-        fun toks(s: String) = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        // Keyed by the server label, as the peer reports are.
-        val usedDns = synchronized(scopedDns) { toks(dns).filter { it !in scopedDns } }
-        serverInfo[server] = UvpnState.ServerInfo(
-            server, profileForServer(server) ?: server, toks(addr), toks(routes), usedDns)
     }
 
     /** The active profile one of whose remotes is @server, or null.  The
@@ -659,195 +589,85 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         else -> s to null // bare host or bare IPv6 literal (no port)
     }
 
-    override fun onConfigured() {
-        // Fired once PER SESSION by the engine.  With several servers joined,
-        // it fires again as each new server reports its address/routes, so we
-        // (re-)establish the tun with the UNION whenever that set GROWS.
-        //
-        // IMPORTANT: this runs on the uvpn poll thread — the SAME thread that
-        // reads/writes the tun fd and runs apply_reload — so the fd swap below
-        // cannot race tun I/O.  It MUST stay on this thread.
-        val addrSnap = synchronized(addrs) { addrs.toList() }
-        val routeSnap = synchronized(routes) { routes.toList() }
-        val dnsSnap = synchronized(dnsServers) { dnsServers.toList() }
-        if (addrSnap.isEmpty()) {
-            log("uvpn: configured without an address, ignoring")
-            return
+    override fun onCommit(set: String): Int {
+        // IMPORTANT: this runs on the uvpn poll thread, the SAME thread that
+        // reads/writes the tun fd, so the fd swap below cannot race tun I/O.
+        // It MUST stay on this thread.
+        if (established && set == lastSet) return 0
+        val ns = NetSet.parse(set) ?: run {
+            log("uvpn: refusing network settings not understood")
+            return -1
         }
-        // Re-establish only when the tun config actually changed (a new
-        // server grew the union); ignore per-session re-fires (renegotiation).
-        val key = (addrSnap.map { "a${it.first}/${it.second}" }.sorted() +
-                   routeSnap.map { "r${it.first}/${it.second}" }.sorted() +
-                   dnsSnap.map { "d$it" }.sorted() +
-                   listOf("g4=$redirectGw4", "g6=$redirectGw6")).joinToString("|")
-        if (key == lastEstablishedKey) return
-
-        // Everything below comes from the server(s): validate each entry
-        // (IP literal only, prefix within the family's range, host bits
-        // masked) and skip-and-log a bad one rather than letting the Builder
-        // throw and fail the whole establish.
-        fun valid(kind: String, a: String, plen: Int): java.net.InetAddress? {
-            val ip = IpLiteral.parse(a)
-            if (ip == null || plen < 0 || plen > IpLiteral.maxPrefix(ip)) {
-                log("uvpn: ignoring invalid pushed $kind '$a/$plen'")
-                return null
-            }
-            return ip
-        }
-        val addrIps = addrSnap.mapNotNull { (a, plen) ->
-            valid("address", a, plen)?.let { it to plen }
-        }
-        val dnsIps = dnsSnap.mapNotNull { d ->
-            IpLiteral.parse(d) ?: run { log("uvpn: ignoring invalid pushed DNS server '$d'"); null }
-        }
-        if (addrIps.isEmpty()) {
-            log("uvpn: configured without a valid address, ignoring")
-            return
+        val c = ns.tunConfig()
+        c.notes.forEach { log("uvpn: $it") }
+        if (c.addrs.isEmpty()) {
+            // Nothing carried, yet or any more (every server down): keep the
+            // device there is, so nothing leaks while the servers reconnect.
+            lastSet = set
+            return 0
         }
 
         val builder = Builder().setSession("uvpn").setMtu(MTU)
-        val routeLabels = mutableListOf<String>()
-        // Add a route (host bits masked) unless already present; a route the
-        // Builder still rejects is logged and skipped.
-        fun route(kind: String, ip: java.net.InetAddress, plen: Int) {
-            val net = IpLiteral.masked(ip, plen)
-            val label = "${net.hostAddress}/$plen"
-            if (label in routeLabels) return
-            try {
-                builder.addRoute(net, plen)
-                routeLabels.add(label)
-            } catch (e: Exception) {
-                log("uvpn: could not add $kind route $label: $e")
-            }
+        try {
+            c.addrs.forEach { builder.addAddress(it.ip, it.prefix) }
+            // a route left out would let its traffic outside the tunnel:
+            // refuse the whole set instead, keeping the old device
+            c.routes.forEach { builder.addRoute(it.ip, it.prefix) }
+        } catch (e: Exception) {
+            log("uvpn: cannot apply the network settings: $e")
+            return -1
         }
-        val haveV4 = addrIps.any { it.first.address.size == 4 }
-        val haveV6 = addrIps.any { it.first.address.size == 16 }
-        // The VpnService device cannot set a per-route source, so it carries
-        // ONE address per family, the engine's (the static mesh address, else
-        // a placeholder), and every other reported address is routed into it:
-        // the data plane source-NATs a server's traffic from the tun's address
-        // to that server's own (dco_peer_set_snat).  The tun's address itself
-        // is never routed.
-        val tun4 = tunAddr4?.let { IpLiteral.parse(it) }
-        val tun6 = tunAddr6?.let { IpLiteral.parse(it) }
-        if (haveV4 && tun4 == null || haveV6 && tun6 == null) {
-            log("uvpn: configured before the tun address was reported, ignoring")
-            return
-        }
-        if (haveV4) builder.addAddress(tun4!!, 32)
-        if (haveV6) builder.addAddress(tun6!!, 128)
-        addrIps.filter { (ip, plen) -> !(plen == IpLiteral.maxPrefix(ip) && (ip == tun4 || ip == tun6)) }
-            .forEach { (ip, plen) -> route("server subnet", ip, plen) }
-        // redirect-gateway: default route per requested family (server may
-        // push e.g. "!ipv4 ipv6"), gated on having that family's address
-        val redirect4 = redirectGw4 && haveV4
-        val redirect6 = redirectGw6 && haveV6
-        if (redirect4) {
-            builder.addRoute("0.0.0.0", 0); routeLabels.add("0.0.0.0/0")
-        }
-        if (redirect6) {
-            builder.addRoute("::", 0); routeLabels.add("::/0")
-        }
-        // Android blocks IPv6 when the tun has no IPv6 address.  On an IPv4
-        // split tunnel let IPv6 use the underlying network instead; when any
-        // server asked for a default route (redirect-gateway in either family,
-        // even one it gave no address for, or the default as plain routes)
-        // keep it blocked, so it cannot leak around the tunnel.  Routes and
-        // resolvers of a family without an address are unusable and would
-        // lift the block, so they are skipped.
-        val fullTunnel = redirectGw4 || redirectGw6 || serverInfo.values.any {
-            "0.0.0.0/0" in it.routes || "::/0" in it.routes ||
-                ("0.0.0.0/1" in it.routes && "128.0.0.0/1" in it.routes)
-        }
-        val bypassV6 = haveV4 && !haveV6 && !fullTunnel
-        if (bypassV6) builder.allowFamily(OsConstants.AF_INET6)
-        fun usable(kind: String, ip: java.net.InetAddress): Boolean {
-            val have = if (ip.address.size == 16) haveV6 else haveV4
-            if (!have) log("uvpn: skipping $kind ${ip.hostAddress}: no address in its family")
-            return have
-        }
-        routeSnap.forEach { (d, plen) ->
-            valid("route", d, plen)?.takeIf { usable("route", it) }
-                ?.let { route("pushed", it, plen) }
-        }
-        val dnsAdded = mutableListOf<String>()
-        dnsIps.filter { usable("DNS server", it) }.forEach {
+        val dnsAdded = mutableListOf<java.net.InetAddress>()
+        c.dns.forEach {
             try {
                 builder.addDnsServer(it)
-                dnsAdded.add(it.hostAddress!!)
+                dnsAdded += it
             } catch (e: Exception) {
                 log("uvpn: could not add DNS server ${it.hostAddress}: $e")
             }
         }
-        // Android only uses a VPN DNS server reachable THROUGH the VPN, so
-        // route each pushed resolver into the tunnel (a host route) —
-        // unless that family's default is already redirected.  Only for a
-        // family we have an address in, skipping duplicates.
-        dnsIps.forEach { dns ->
-            val v6 = dns.address.size == 16
-            if ((v6 && (!haveV6 || redirect6)) || (!v6 && (!haveV4 || redirect4)))
-                return@forEach
-            route("DNS", dns, IpLiteral.maxPrefix(dns))
-        }
+        if (c.allowV6) builder.allowFamily(OsConstants.AF_INET6)
         underlyingNetwork?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         try {
-            // Re-establishing supersedes the previous tun with the union.  Do
-            // establish() -> attachTunFd back-to-back (nothing between) so the
-            // window where udco still holds the old fd is minimal; udco closes
-            // the old fd inside attachTunFd, and the peers (keyed by
-            // socket+peer-id, not the tun fd) survive the swap.
+            // Re-establishing supersedes the previous tun.  Do establish() ->
+            // attachTunFd back-to-back (nothing between) so the window where
+            // udco still holds the old fd is minimal; udco closes the old fd
+            // inside attachTunFd, and the peers (keyed by socket+peer-id, not
+            // the tun fd) survive the swap.
             val pfd = builder.establish() ?: run {
                 log("uvpn: establish() returned null (revoked?)")
-                return
+                return -1
             }
             val rc = UvpnNative.attachTunFd(pfd.detachFd())
             if (rc != 0) {
                 log("uvpn: attachTunFd failed: $rc")
                 pfd.close() // not handed to udco; keep the old interface
-                return
+                return -1
             }
             val old = tunInterface
             tunInterface = pfd // already detached; its close() is a no-op
-            lastEstablishedKey = key
             old?.close()
+            lastSet = set
+            tunAddrs = c.addrs.map { it.toString() }
+            appliedDns = dnsAdded.toSet()
             val firstTime = !established
             established = true
             if (connectedSinceMs == 0L) connectedSinceMs = System.currentTimeMillis()
-            val al = addrIps.map { "${it.first.hostAddress}/${it.second}" }
+            val routeLabels = c.routes.map { it.toString() }
+            val dnsLabels = dnsAdded.map { it.hostAddress!! }
             log("uvpn: tun ${if (firstTime) "established" else "re-established"} and attached (" +
-                "${al.joinToString(" ")}, routes ${routeLabels.joinToString(" ")}" +
-                (if (dnsAdded.isNotEmpty()) ", dns ${dnsAdded.joinToString(" ")}" else "") +
-                (if (bypassV6) ", IPv6 outside the VPN" else "") + ")")
+                "${tunAddrs.joinToString(" ")}, routes ${routeLabels.joinToString(" ")}" +
+                (if (dnsLabels.isNotEmpty()) ", dns ${dnsLabels.joinToString(" ")}" else "") +
+                (if (c.allowV6) ", IPv6 outside the VPN" else "") + ")")
             UvpnState.info.postValue(
-                UvpnState.ConnInfo(al, routeLabels, dnsAdded,
+                UvpnState.ConnInfo(tunAddrs, routeLabels, dnsLabels,
                                    ConfigMerge.serverLabels(currentConfig.orEmpty()), connectedSinceMs)
             )
-            setState(State.CONNECTED, al.joinToString(" "))
+            setState(State.CONNECTED, statusDetail)
+            return 0
         } catch (e: Exception) {
             log("uvpn: establish failed: $e")
-        }
-    }
-
-    override fun onStats(rxBytes: Long, txBytes: Long, rxPkts: Long, txPkts: Long) {
-        val nowMs = SystemClock.elapsedRealtime()
-        var rxRate = 0L
-        var txRate = 0L
-        if (lastStatsAt != 0L) {
-            val dtMs = nowMs - lastStatsAt
-            if (dtMs > 0) {
-                rxRate = (rxBytes - lastRxBytes) * 1000 / dtMs
-                txRate = (txBytes - lastTxBytes) * 1000 / dtMs
-            }
-        }
-        lastRxBytes = rxBytes; lastTxBytes = txBytes; lastStatsAt = nowMs
-        UvpnState.pushStats(
-            UvpnState.Stats(rxBytes, txBytes, rxPkts, txPkts,
-                            rxRate.coerceAtLeast(0), txRate.coerceAtLeast(0)),
-            nowMs
-        )
-        if (!trafficSeen && (rxBytes > 0 || txBytes > 0)) {
-            trafficSeen = true
-            log("uvpn: traffic flowing rx=$rxBytes tx=$txBytes")
+            return -1
         }
     }
 
@@ -868,16 +688,43 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             }
             if (p.state == PeerStatus.State.UP) peerPrev[key] = PeerSample(p.rxBytes, p.txBytes, nowMs)
             else peerPrev.remove(key)
-            // what it pushed, while up: a reconnect may push something else
-            val info = if (p.state == PeerStatus.State.UP)
-                serverInfo[p.name] ?: serverInfo[p.remote] else null
+            val addrs = if (p.state == PeerStatus.State.UP) p.addrs else emptyList()
+            if (addrs.isNotEmpty() && addrs != peerAddrs[key])
+                log("uvpn: ${if (p.server) "server" else "peer"} ${p.name} at ${addrs.joinToString(" ")}")
+            if (addrs.isEmpty()) peerAddrs.remove(key) else peerAddrs[key] = addrs
             // mesh peers belong to the mesh profile; a server reports under
             // its first remote, then its current address
             val profile = if (!p.server) mesh?.name ?: key
                 else profileForServer(p.name) ?: profileForServer(key) ?: key
+            // its addresses and what it pushed, while up (a reconnect may
+            // push something else); of its resolvers, those the device uses
+            val info = if (p.state == PeerStatus.State.UP &&
+                (p.addrs.isNotEmpty() || p.routes.isNotEmpty() || p.dns.isNotEmpty()))
+                UvpnState.ServerInfo(p.name, profile, p.addrs, p.routes,
+                    p.dns.filter { IpLiteral.parse(it) in appliedDns })
+            else null
             UvpnState.Peer(key, p, profile, rxRate, txRate, info)
         }
         UvpnState.peers.postValue(out)
+
+        // the session's traffic: every peer's, summed
+        val rx = out.sumOf { it.status.rxBytes }
+        val tx = out.sumOf { it.status.txBytes }
+        UvpnState.pushStats(
+            UvpnState.Stats(rx, tx, out.sumOf { it.rxRate }, out.sumOf { it.txRate }), nowMs)
+        if (!trafficSeen && (rx > 0 || tx > 0)) {
+            trafficSeen = true
+            log("uvpn: traffic flowing rx=$rx tx=$tx")
+        }
+
+        // for the notification: our own mesh address, the servers' pushed ones
+        val detail = ((if (mesh != null) tunAddrs else emptyList()) +
+            peers.filter { it.server && it.state == PeerStatus.State.UP }.flatMap { it.addrs })
+            .distinct().joinToString(" ")
+        if (detail != statusDetail) {
+            statusDetail = detail
+            if (established && currentState == State.CONNECTED) setState(State.CONNECTED, detail)
+        }
     }
 
     // ------------------------------------------------------------------

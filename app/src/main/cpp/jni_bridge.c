@@ -17,11 +17,13 @@
  *
  * Callbacks up into UvpnNative (all static methods):
  *   onLog(line)            every log line (also mirrored to logcat)
- *   onSocketCreated(fd)    a UDP transport socket was bound — the service
+ *   onSocketCreated(fd)    a transport socket was created — the service
  *                          MUST VpnService.protect() it
- *   onTunAddress(v4, v6)   the tun's own address per family, at startup
- *   onAddrAdd(addr, plen)  address reported (pushed or static): routed
- *   onRouteAdd(dst, plen)  route via the tun (e.g. pushed gateway)
+ *   onCommit(set)          the network settings now, whole, in their text
+ *                          form; the service establishes the device for
+ *                          them and attaches it, 0 or -1 back to the core
+ *   onPeerStatus(lines)    every peer, every few seconds
+ *   onAuthPending(...)     off-band authentication requested
  *   onStopped()            uvpn_main() returned
  *
  * Callbacks fire on the uvpn thread (attached to the JVM for its
@@ -44,10 +46,12 @@
 #include "libdco.h"
 
 #include "log.h"
+#include "netset.h"
 #include "platform.h"
 
 #define LOG_TAG "uvpn"
 #define CHECK_OUT_LEN 32768 /* a config check's messages */
+#define SET_LEN (128 * 1024) /* a set's text form, at its largest */
 
 int uvpn_main(int argc, char **argv);
 void uvpn_request_stop(void);
@@ -57,10 +61,8 @@ int uvpn_check_config(const char *path, char *out, size_t outlen);
 
 static JavaVM *g_vm;
 static jclass g_cls; /* io.uvpn.android.UvpnNative (global ref) */
-static jmethodID g_on_log, g_on_socket, g_on_addr_add, g_on_route_add,
-	g_on_addr_del, g_on_route_del, g_on_dns_add, g_on_redirect_gw,
-	g_on_configured, g_on_server_info, g_on_stats, g_on_peer_status,
-	g_on_auth_pending, g_on_stopped, g_on_tun_address;
+static jmethodID g_on_log, g_on_socket, g_on_commit, g_on_peer_status,
+	g_on_auth_pending, g_on_stopped;
 
 static pthread_t g_thread;
 static int g_running;
@@ -207,173 +209,56 @@ static void cb_socket_created(int fd)
 	jni_check(env, "onSocketCreated");
 }
 
-/* Shared shape of the (string, prefix) callbacks: addr/route add/del. */
-static void call_str_int(jmethodID mid, const char *what, const char *str,
-			 int n)
-{
-	JNIEnv *env = jni_env();
-
-	if (!env)
-		return;
-
-	jstring jstr = new_jstring(env, str);
-
-	if (jstr) {
-		(*env)->CallStaticVoidMethod(env, g_cls, mid, jstr, (jint)n);
-		jni_check(env, what);
-		(*env)->DeleteLocalRef(env, jstr);
-	}
-}
-
-static int cb_addr_add(const char *ifname, const char *addr, int prefix)
-{
-	(void)ifname;
-	call_str_int(g_on_addr_add, "onAddrAdd", addr, prefix);
-	return 0;
-}
-
-static int cb_route_add(const char *ifname, const char *dst, int prefix,
-			const char *gateway, const char *src)
-{
-	(void)ifname;
-	(void)gateway; /* VpnService routes have no next-hop; udco routes */
-	(void)src; /* Android routes carry no source hint */
-	call_str_int(g_on_route_add, "onRouteAdd", dst, prefix);
-	return 0;
-}
-
-static void cb_dns_add(const char *addr, const char *domains)
-{
-	JNIEnv *env = jni_env();
-
-	if (!env)
-		return;
-
-	jstring jaddr = new_jstring(env, addr);
-	jstring jdomains = new_jstring(env, domains);
-
-	if (jaddr && jdomains) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_dns_add, jaddr,
-					     jdomains);
-		jni_check(env, "onDnsAdd");
-	}
-	if (jaddr)
-		(*env)->DeleteLocalRef(env, jaddr);
-	if (jdomains)
-		(*env)->DeleteLocalRef(env, jdomains);
-}
-
-static void cb_redirect_gateway(const char *ifname, bool ipv4, bool ipv6)
-{
-	(void)ifname;
-
-	JNIEnv *env = jni_env();
-
-	if (!env)
-		return;
-	(*env)->CallStaticVoidMethod(env, g_cls, g_on_redirect_gw,
-				     (jboolean)ipv4, (jboolean)ipv6);
-	jni_check(env, "onRedirectGateway");
-}
-
-static void cb_configured(const char *ifname)
-{
-	(void)ifname;
-
-	/* Runs on the uvpn poll thread.  The Java onConfigured() re-establishes
-	 * the tun and calls attachTunFd() synchronously on THIS thread (no
-	 * marshalling), so the tun-fd swap does not race the tun I/O.  Keep it
-	 * that way: do not move onConfigured's native calls to another thread.
-	 */
-	JNIEnv *env = jni_env();
-
-	if (!env)
-		return;
-	(*env)->CallStaticVoidMethod(env, g_cls, g_on_configured);
-	jni_check(env, "onConfigured");
-}
-
-/* The one address of each family the tun must carry: every other
- * reported address is a server's, routed into the tun, and uvpn source-NATs
- * that server's traffic from these.
+/* The settings, whole: their text form, applied by the service on this
+ * thread.  It establishes the device and attaches its fd before returning,
+ * so the fd swap cannot race the tun I/O, which runs on this thread too.
  */
-static void cb_tun_address(const char *ifname, const char *v4, const char *v6)
+static int cb_commit(const struct netset *s)
 {
-	(void)ifname;
-
 	JNIEnv *env = jni_env();
+	char *buf = malloc(SET_LEN);
+	jstring jset;
+	jint ret = -1;
 
-	if (!env)
-		return;
-
-	jstring j4 = new_jstring(env, v4);
-	jstring j6 = j4 ? new_jstring(env, v6) : NULL;
-
-	if (j4 && j6) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_tun_address, j4,
-					     j6);
-		jni_check(env, "onTunAddress");
+	if (!env || !buf || netset_format(s, buf, SET_LEN) < 0) {
+		free(buf);
+		return -1;
 	}
-	if (j6)
-		(*env)->DeleteLocalRef(env, j6);
-	if (j4)
-		(*env)->DeleteLocalRef(env, j4);
+	jset = new_jstring(env, buf);
+	free(buf);
+	if (jset) {
+		ret = (*env)->CallStaticIntMethod(env, g_cls, g_on_commit, jset);
+		if ((*env)->ExceptionCheck(env))
+			ret = -1;
+		jni_check(env, "onCommit");
+		(*env)->DeleteLocalRef(env, jset);
+	}
+	return ret ? -1 : 0;
 }
 
-static void cb_server_info(const char *server, const char *addr,
-			   const char *routes, const char *dns)
+static size_t len_of(const char *s)
 {
-	JNIEnv *env = jni_env();
-
-	if (!env)
-		return;
-
-	jstring jserver = new_jstring(env, server);
-	jstring jaddr = new_jstring(env, addr);
-	jstring jroutes = new_jstring(env, routes);
-	jstring jdns = new_jstring(env, dns);
-
-	if (jserver && jaddr && jroutes && jdns) {
-		(*env)->CallStaticVoidMethod(env, g_cls, g_on_server_info,
-					     jserver, jaddr, jroutes, jdns);
-		jni_check(env, "onServerInfo");
-	}
-	if (jserver)
-		(*env)->DeleteLocalRef(env, jserver);
-	if (jaddr)
-		(*env)->DeleteLocalRef(env, jaddr);
-	if (jroutes)
-		(*env)->DeleteLocalRef(env, jroutes);
-	if (jdns)
-		(*env)->DeleteLocalRef(env, jdns);
-}
-
-static void cb_stats(uint64_t rx_bytes, uint64_t tx_bytes, uint64_t rx_pkts,
-		     uint64_t tx_pkts)
-{
-	JNIEnv *env = jni_env();
-
-	if (!env)
-		return;
-	(*env)->CallStaticVoidMethod(env, g_cls, g_on_stats, (jlong)rx_bytes,
-				     (jlong)tx_bytes, (jlong)rx_pkts,
-				     (jlong)tx_pkts);
-	jni_check(env, "onStats");
+	return s ? strlen(s) : 0;
 }
 
 /* The peers, one line each, tab-separated: name, remote, proto, state
  * (0 down, 1 connecting, 2 up), server, redirect4, redirect6, uptime,
- * retry, rx_bytes, tx_bytes.  Names and addresses are config tokens or
- * numeric addresses, so they carry no tabs or newlines.
+ * retry, rx_bytes, tx_bytes, then the comma-separated addresses, DNS
+ * servers, their domains and routes, empty when none.  Names and
+ * addresses are config tokens or numeric addresses, so they carry no tabs
+ * or newlines.
  */
 static void cb_peer_status(const struct platform_peer *peers, int count)
 {
 	JNIEnv *env = jni_env();
-	size_t cap = (size_t)count * 256 + 1, len = 0;
+	size_t cap = 1, len = 0;
 	char *buf;
 
 	if (!env)
 		return;
+	for (int i = 0; i < count; i++)
+		cap += 256 + len_of(peers[i].addr) + len_of(peers[i].dns) +
+		       len_of(peers[i].domains) + len_of(peers[i].routes);
 	buf = malloc(cap);
 	if (!buf)
 		return;
@@ -381,11 +266,14 @@ static void cb_peer_status(const struct platform_peer *peers, int count)
 	for (int i = 0; i < count; i++) {
 		const struct platform_peer *p = &peers[i];
 		int n = snprintf(buf + len, cap - len,
-				 "%.80s\t%.80s\t%s\t%d\t%d\t%d\t%d\t%u\t%u\t%" PRIu64 "\t%" PRIu64 "\n",
+				 "%.80s\t%.80s\t%s\t%d\t%d\t%d\t%d\t%u\t%u\t%" PRIu64 "\t%" PRIu64 "\t%s\t%s\t%s\t%s\n",
 				 p->name, p->remote, p->proto, (int)p->state,
 				 p->server, p->redirect4, p->redirect6,
 				 p->uptime_secs, p->retry_secs, p->rx_bytes,
-				 p->tx_bytes);
+				 p->tx_bytes, p->addr ? p->addr : "",
+				 p->dns ? p->dns : "",
+				 p->domains ? p->domains : "",
+				 p->routes ? p->routes : "");
 
 		if (n < 0 || (size_t)n >= cap - len) {
 			buf[len] = '\0'; /* drop the cut line */
@@ -429,41 +317,8 @@ static void cb_auth_pending(const char *peer, const char *extra,
 		(*env)->DeleteLocalRef(env, jextra);
 }
 
-/* The device is recreated per connection (establish()); removals are
- * implicit in closing the fd, so del/link-up events need no Java side.
- */
-static int cb_addr_del(const char *ifname, const char *addr, int prefix)
-{
-	(void)ifname;
-	call_str_int(g_on_addr_del, "onAddrDel", addr, prefix);
-	return 0;
-}
-
-static int cb_route_del(const char *ifname, const char *dst, int prefix)
-{
-	(void)ifname;
-	call_str_int(g_on_route_del, "onRouteDel", dst, prefix);
-	return 0;
-}
-
-static int cb_link_up(const char *ifname)
-{
-	(void)ifname;
-	return 0;
-}
-
 static const struct platform_ops jni_ops = {
-	.link_up = cb_link_up,
-	.addr_add = cb_addr_add,
-	.addr_del = cb_addr_del,
-	.route_add = cb_route_add,
-	.route_del = cb_route_del,
-	.dns_add = cb_dns_add,
-	.redirect_gateway = cb_redirect_gateway,
-	.configured = cb_configured,
-	.tun_address = cb_tun_address,
-	.server_info = cb_server_info,
-	.stats = cb_stats,
+	.commit = cb_commit,
 	.peer_status = cb_peer_status,
 	.socket_created = cb_socket_created,
 	.auth_pending = cb_auth_pending,
@@ -516,7 +371,7 @@ JNIEXPORT jint JNICALL Java_io_uvpn_android_UvpnNative_start(
 	(*env)->ReleaseStringUTFChars(env, config_path, path);
 
 	/* Managed-tun embedding: userspace data plane, tun fd arrives later
-	 * via attachTunFd(), system config becomes Java callbacks.
+	 * via attachTunFd(), the network settings go to the service.
 	 */
 	platform_set_ops(&jni_ops);
 	log_set_sink(cb_log, NULL);
@@ -623,24 +478,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 					     "(Ljava/lang/String;)V");
 	g_on_socket = (*env)->GetStaticMethodID(env, g_cls, "onSocketCreated",
 						"(I)V");
-	g_on_addr_add = (*env)->GetStaticMethodID(env, g_cls, "onAddrAdd",
-						  "(Ljava/lang/String;I)V");
-	g_on_route_add = (*env)->GetStaticMethodID(env, g_cls, "onRouteAdd",
-						   "(Ljava/lang/String;I)V");
-	g_on_addr_del = (*env)->GetStaticMethodID(env, g_cls, "onAddrDel",
-						  "(Ljava/lang/String;I)V");
-	g_on_route_del = (*env)->GetStaticMethodID(env, g_cls, "onRouteDel",
-						   "(Ljava/lang/String;I)V");
-	g_on_dns_add = (*env)->GetStaticMethodID(env, g_cls, "onDnsAdd",
-						 "(Ljava/lang/String;Ljava/lang/String;)V");
-	g_on_redirect_gw = (*env)->GetStaticMethodID(
-		env, g_cls, "onRedirectGateway", "(ZZ)V");
-	g_on_configured = (*env)->GetStaticMethodID(env, g_cls, "onConfigured",
-						    "()V");
-	g_on_server_info = (*env)->GetStaticMethodID(
-		env, g_cls, "onServerInfo",
-		"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
-	g_on_stats = (*env)->GetStaticMethodID(env, g_cls, "onStats", "(JJJJ)V");
+	g_on_commit = (*env)->GetStaticMethodID(env, g_cls, "onCommit",
+						"(Ljava/lang/String;)I");
 	g_on_peer_status = (*env)->GetStaticMethodID(
 		env, g_cls, "onPeerStatus", "(Ljava/lang/String;)V");
 	g_on_auth_pending = (*env)->GetStaticMethodID(
@@ -648,14 +487,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 		"(Ljava/lang/String;Ljava/lang/String;I)V");
 	g_on_stopped = (*env)->GetStaticMethodID(env, g_cls, "onStopped",
 						 "()V");
-	g_on_tun_address = (*env)->GetStaticMethodID(
-		env, g_cls, "onTunAddress",
-		"(Ljava/lang/String;Ljava/lang/String;)V");
-	if (!g_on_log || !g_on_socket || !g_on_addr_add || !g_on_route_add ||
-	    !g_on_addr_del || !g_on_route_del || !g_on_dns_add ||
-	    !g_on_redirect_gw || !g_on_configured || !g_on_server_info ||
-	    !g_on_stats || !g_on_peer_status || !g_on_auth_pending ||
-	    !g_on_stopped || !g_on_tun_address)
+	if (!g_on_log || !g_on_socket || !g_on_commit || !g_on_peer_status ||
+	    !g_on_auth_pending || !g_on_stopped)
 		return JNI_ERR;
 
 	return JNI_VERSION_1_6;

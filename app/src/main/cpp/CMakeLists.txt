@@ -42,7 +42,10 @@ add_library(uvpn SHARED
     ${LIBDCO_ROOT}/src/dco_userspace_only.c
     ${UVPN_ROOT}/src/main.c
     ${UVPN_ROOT}/src/config.c
+    ${UVPN_ROOT}/src/netconf.c
+    ${UVPN_ROOT}/src/netset.c
     ${UVPN_ROOT}/src/platform.c
+    ${UVPN_ROOT}/src/resolve.c
     ${UVPN_ROOT}/src/reliable.c
     ${UVPN_ROOT}/src/tls_wrap.c
     ${UVPN_ROOT}/src/crypto.c
