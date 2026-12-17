@@ -72,6 +72,7 @@ add_dependencies(uvpn uvpn_version)
 
 target_include_directories(uvpn PRIVATE
     ${UVPN_ROOT}/src
+    ${UVPN_ROOT}/include
     ${LIBDCO_ROOT}/include
     ${LIBDCO_ROOT}/src
     ${OPENSSL_DIR}/include
@@ -79,7 +80,6 @@ target_include_directories(uvpn PRIVATE
 
 target_compile_definitions(uvpn PRIVATE
     LIBDCO_USERSPACE_ONLY      # no kernel/netlink backend on Android
-    UVPN_NO_MAIN               # entry point is uvpn_main() via JNI
     UVPN_VERSION="0.1.0")
 
 target_compile_options(uvpn PRIVATE -Wall -Wextra)

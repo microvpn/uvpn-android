@@ -6,7 +6,7 @@
  *
  *   start(configPath)  spawn a thread running uvpn_main() in managed-tun
  *                      mode: userspace-only libdco, deferred tun
- *                      (ldco_userspace_defer_tun()), platform_ops and the
+ *                      (ldco_userspace_defer_tun()), uvpn_platform_ops and the
  *                      log sink wired to Java callbacks
  *   stop()             uvpn_request_stop() — the loop exits cleanly,
  *                      sessions send the EXIT notify, callbacks stop
@@ -44,20 +44,10 @@
 #include <android/log.h>
 
 #include "libdco.h"
-
-#include "log.h"
-#include "netset.h"
-#include "platform.h"
+#include "uvpn.h"
 
 #define LOG_TAG "uvpn"
 #define CHECK_OUT_LEN 32768 /* a config check's messages */
-#define SET_LEN (128 * 1024) /* a set's text form, at its largest */
-
-int uvpn_main(int argc, char **argv);
-void uvpn_request_stop(void);
-void uvpn_request_reload(void);
-void uvpn_submit_cr_response(const char *text);
-int uvpn_check_config(const char *path, char *out, size_t outlen);
 
 static JavaVM *g_vm;
 static jclass g_cls; /* io.uvpn.android.UvpnNative (global ref) */
@@ -213,14 +203,15 @@ static void cb_socket_created(int fd)
  * thread.  It establishes the device and attaches its fd before returning,
  * so the fd swap cannot race the tun I/O, which runs on this thread too.
  */
-static int cb_commit(const struct netset *s)
+static int cb_commit(const struct uvpn_netset *s)
 {
 	JNIEnv *env = jni_env();
-	char *buf = malloc(SET_LEN);
+	char *buf = malloc(UVPN_NETSET_TEXT_MAX);
 	jstring jset;
 	jint ret = -1;
 
-	if (!env || !buf || netset_format(s, buf, SET_LEN) < 0) {
+	if (!env || !buf ||
+	    uvpn_netset_format(s, buf, UVPN_NETSET_TEXT_MAX) < 0) {
 		free(buf);
 		return -1;
 	}
@@ -248,7 +239,7 @@ static size_t len_of(const char *s)
  * addresses are config tokens or numeric addresses, so they carry no tabs
  * or newlines.
  */
-static void cb_peer_status(const struct platform_peer *peers, int count)
+static void cb_peer_status(const struct uvpn_peer *peers, int count)
 {
 	JNIEnv *env = jni_env();
 	size_t cap = 1, len = 0;
@@ -264,7 +255,7 @@ static void cb_peer_status(const struct platform_peer *peers, int count)
 		return;
 	buf[0] = '\0';
 	for (int i = 0; i < count; i++) {
-		const struct platform_peer *p = &peers[i];
+		const struct uvpn_peer *p = &peers[i];
 		int n = snprintf(buf + len, cap - len,
 				 "%.80s\t%.80s\t%s\t%d\t%d\t%d\t%d\t%u\t%u\t%" PRIu64 "\t%" PRIu64 "\t%s\t%s\t%s\t%s\n",
 				 p->name, p->remote, p->proto, (int)p->state,
@@ -317,7 +308,7 @@ static void cb_auth_pending(const char *peer, const char *extra,
 		(*env)->DeleteLocalRef(env, jextra);
 }
 
-static const struct platform_ops jni_ops = {
+static const struct uvpn_platform_ops jni_ops = {
 	.commit = cb_commit,
 	.peer_status = cb_peer_status,
 	.socket_created = cb_socket_created,
@@ -373,8 +364,8 @@ JNIEXPORT jint JNICALL Java_io_uvpn_android_UvpnNative_start(
 	/* Managed-tun embedding: userspace data plane, tun fd arrives later
 	 * via attachTunFd(), the network settings go to the service.
 	 */
-	platform_set_ops(&jni_ops);
-	log_set_sink(cb_log, NULL);
+	uvpn_set_platform_ops(&jni_ops);
+	uvpn_set_log_sink(cb_log, NULL);
 	setenv("LIBDCO_BACKEND", "userspace", 1);
 	ldco_userspace_defer_tun();
 
