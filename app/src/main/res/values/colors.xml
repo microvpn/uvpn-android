@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <resources>
-    <!-- Palette shared with the desktop client: dark only -->
-    <color name="uvpn_bg">#1C1C1C</color>
+    <!-- Palette shared with the desktop client: dark only.  Background,
+         accent, text and the orb's colours come from the flavour -->
     <color name="uvpn_dialog">#262626</color>
-    <color name="accent">#00FF9C</color>
-    <color name="on_accent">#0B1A13</color>
     <color name="download">#28D8FF</color>
     <color name="upload">#F0A35E</color>
     <color name="warn">#F0C060</color>
     <color name="idle">#8A8F98</color>
-    <color name="text">#FFFFFF</color>
     <color name="text_dim">#A8ADB5</color>
     <color name="label">#D9A8ADB5</color>
     <color name="danger">#FF8A80</color>

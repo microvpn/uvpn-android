@@ -63,6 +63,31 @@ gradle assembleDebug     # -> app/build/outputs/apk/debug/app-debug.apk
 named in `~/.config/uvpn/upload.properties` (`storeFile`, `storePassword`,
 `keyAlias`, `keyPassword`) when that file exists, unsigned otherwise.
 
+### Flavours
+
+A build's name, colours, launcher icon, logo and mode come from a
+**flavour**: a folder holding a `flavour.json` and its assets, the same file
+every uvpn GUI builds from. `-Pflavour=DIR` (relative to the repo root)
+picks one; the default is uvpn's own, `flavour/uvpn`. The build refuses a
+file the rules refuse, naming the key at fault.
+
+Android adds an `android` object, which the other platforms ignore:
+`package` is the application id a branded build is published under. Only
+uvpn's own flavour may leave it out (it keeps `io.uvpn.android`). The icon
+and the logo must be PNG files here; the icon square, at least 192 pixels.
+
+```json
+{
+  "format": 1,
+  "id": "example",
+  "product": "Example VPN",
+  "mode": "managed",
+  "assets": { "logo": "logo.png", "icon": "icon.png" },
+  "colours": { "accent": "#2F6FEB" },
+  "android": { "package": "com.example.vpn" }
+}
+```
+
 ## Testing
 
 The end-to-end tests run unprivileged: a headless emulator and stock

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <resources>
-    <string name="app_name">uvpn</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
     <string name="options_title">Profile options</string>
@@ -48,7 +47,7 @@
     <string name="add_mesh_restart">Adding the mesh profile \"%1$s\" restarts the session briefly.</string>
     <string name="add">Add</string>
     <string name="profile_has_errors">This profile has errors</string>
-    <string name="profile_invalid">uvpn cannot load this profile.</string>
+    <string name="profile_invalid">%1$s cannot load this profile.</string>
     <string name="fix_it">Edit</string>
     <string name="save_anyway">Save anyway</string>
     <string name="import_anyway">Import anyway</string>
@@ -126,7 +125,7 @@
     <string name="back">Back</string>
     <string name="share_log">Share log</string>
     <string name="clear_log">Clear log</string>
-    <string name="log_share_subject">uvpn log</string>
+    <string name="log_share_subject">%1$s log</string>
 
     <!-- Quick Settings tile -->
     <string name="tile_no_profile">No profile</string>

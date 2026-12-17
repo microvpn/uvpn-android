@@ -37,12 +37,27 @@ if (uploadPropsFile != null && uploadMissing.isNotEmpty()) {
 }
 val canSign = uploadPropsFile != null && uploadMissing.isEmpty()
 
+// The flavour: the build's name, package, colours, icon, logo and mode
+// (buildSrc's Flavour.kt), from the folder -Pflavour=<dir> names
+// (relative to the repo root); uvpn's own, flavour/uvpn, by default.
+val flavourFolder = rootProject.file(
+    (findProperty("flavour") as String?)?.takeIf { it.isNotEmpty() } ?: "flavour/uvpn")
+val flavour = Flavour.load(flavourFolder)
+val flavourRes = tasks.register<FlavourResTask>("flavourRes") {
+    flavourDir.set(flavourFolder)
+    outputDir.set(layout.buildDirectory.dir("generated/flavour/res"))
+}
+val flavourCode = tasks.register<FlavourCodeTask>("flavourCode") {
+    flavourDir.set(flavourFolder)
+    outputDir.set(layout.buildDirectory.dir("generated/flavour/kotlin"))
+}
+
 android {
     namespace = "io.uvpn.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "io.uvpn.android"
+        applicationId = flavour.packageName
         minSdk = 24
         targetSdk = 36
         versionCode = 3
@@ -50,6 +65,9 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
+        buildConfigField("String", "FLAVOUR_ID", "\"${flavour.id}\"")
+        buildConfigField("boolean", "FLAVOUR_MANAGED", "${flavour.managed}")
+        buildConfigField("String", "FLAVOUR_SUPPORT", "\"${flavour.support ?: ""}\"")
     }
 
     externalNativeBuild {
@@ -66,6 +84,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     signingConfigs {
@@ -86,6 +105,13 @@ android {
             ndk.debugSymbolLevel = "SYMBOL_TABLE"
             if (canSign) signingConfig = signingConfigs.getByName("upload")
         }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(flavourRes, FlavourResTask::outputDir)
+        variant.sources.kotlin?.addGeneratedSourceDirectory(flavourCode, FlavourCodeTask::outputDir)
     }
 }
 
