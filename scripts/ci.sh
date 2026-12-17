@@ -1,11 +1,11 @@
 #!/bin/bash
 # SPDX-License-Identifier: MPL-2.0
-# ci.sh — uvpn-android CI entry point: build the APK, then run the
-# emulator end-to-end test (which needs /dev/kvm and the android-35
-# x86_64 system image; it is skipped with SKIP_EMULATOR=1, e.g. on
-# runners without KVM).
+# ci.sh — uvpn-android CI entry point: the unit tests and the APK, then
+# the emulator end-to-end tests (which need /dev/kvm and the android-35
+# x86_64 system image; skipped with SKIP_EMULATOR=1, as the GitHub
+# workflow does).
 #
-# Prereqs: ANDROID_HOME (SDK with platform 35, NDK 27, CMake 3.22),
+# Prereqs: ANDROID_HOME (SDK with platform 36, NDK 28, CMake 3.22),
 # a system-wide Gradle 9.1+ (no wrapper is shipped), JAVA_HOME (JDK 17+,
 # incl. 25), OpenSSL prebuilts (scripts/build-openssl-android.sh),
 # the uvpn/libdco submodules (fetched here when missing), a stock
@@ -32,11 +32,14 @@ if [ ! -d prebuilt/arm64-v8a ] || [ ! -d prebuilt/x86_64 ]; then
         bash scripts/build-openssl-android.sh
 fi
 
+echo "[ci] Running unit tests..."
+gradle --no-daemon testDebugUnitTest
+
 echo "[ci] Building APK..."
 gradle --no-daemon assembleDebug
 
 if [ "${SKIP_EMULATOR:-0}" = 1 ]; then
-    echo "[ci] SKIP_EMULATOR=1 — done (build only)."
+    echo "[ci] SKIP_EMULATOR=1 — done (unit tests and build only)."
     exit 0
 fi
 
