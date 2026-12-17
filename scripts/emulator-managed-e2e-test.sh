@@ -204,6 +204,7 @@ EOF
 
 # --- start: signed out ------------------------------------------------- #
 "$ADB" shell am start -n "$PKG/io.uvpn.android.MainActivity" >/dev/null
+wait_log "provider: op=log .*text=native code: OpenSSL" 20 || fail "no word from the flavour's native code"
 wait_log "provider: op=account-set .*state=signed-out" 20 || fail "the provider never said signed out"
 echo "[managed-e2e] Started: signed out."
 

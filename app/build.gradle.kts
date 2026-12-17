@@ -68,6 +68,12 @@ android {
         buildConfigField("String", "FLAVOUR_ID", "\"${flavour.id}\"")
         buildConfigField("boolean", "FLAVOUR_MANAGED", "${flavour.managed}")
         buildConfigField("String", "FLAVOUR_SUPPORT", "\"${flavour.support ?: ""}\"")
+        externalNativeBuild {
+            cmake {
+                // the flavour's native code, linked into libuvpn.so; "" for none
+                arguments += "-DFLAVOUR_NATIVE=${flavour.native?.let { File(flavourFolder, it).absolutePath } ?: ""}"
+            }
+        }
     }
 
     externalNativeBuild {

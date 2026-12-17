@@ -19,6 +19,7 @@
   "android": {
     "package": "com.example.vpn",
     "provider": "com.example.vpn.StubProvider",
-    "sources": "src"
+    "sources": "src",
+    "native": "native"
   }
 }
