@@ -9,8 +9,9 @@
  * Android adds an "android" object, which the other platforms ignore:
  * "package", the application id a branded build is published under
  * (uvpn's own flavour keeps io.uvpn.android; any other names its own);
- * in managed mode "provider", the class of the flavour's provider, and
- * "sources", the folder in the flavour holding its Kotlin sources.
+ * in managed mode "provider", the class of the flavour's provider,
+ * "sources", the folder in the flavour holding its Kotlin sources, and
+ * "native", the folder holding its CMakeLists.txt, for native code.
  */
 import groovy.json.JsonSlurper
 import java.io.File
@@ -30,6 +31,7 @@ class Flavour(
     val packageName: String,
     val provider: String?,
     val sources: String?,
+    val native: String?,
 ) {
     companion object {
         const val UVPN_PACKAGE = "io.uvpn.android"
@@ -157,7 +159,7 @@ class Flavour(
 
             if (!android)
                 return Flavour(dir, id, product, managed, got["logo"], got["icon"], cols, out,
-                    support as String?, "", null, null)
+                    support as String?, "", null, null, null)
 
             // Android's own: the application id
             val droid = obj(f["android"] ?: emptyMap<String, Any>(), "android")
@@ -181,9 +183,13 @@ class Flavour(
             val sources = droid["sources"]
             if (sources != null && (sources !is String || !FOLDER.matches(sources)))
                 throw FlavourRefused("android.sources", "not a folder in the flavour's folder")
+            val native = droid["native"]
+            if (native != null && (native !is String || !FOLDER.matches(native)))
+                throw FlavourRefused("android.native", "not a folder in the flavour's folder")
 
             return Flavour(dir, id, product, managed, got["logo"], got["icon"], cols, out,
-                support as String?, packageName, provider as String?, sources as String?)
+                support as String?, packageName, provider as String?, sources as String?,
+                native as String?)
         }
 
         /** The flavour in folder @dir, its assets checked as Android takes them */
@@ -204,6 +210,8 @@ class Flavour(
                 }
                 if (f.sources != null && !File(dir, f.sources).isDirectory)
                     throw FlavourRefused("android.sources", "${f.sources}: no such folder")
+                if (f.native != null && !File(dir, "${f.native}/CMakeLists.txt").isFile)
+                    throw FlavourRefused("android.native", "${f.native}: no CMakeLists.txt")
                 return f
             } catch (e: FlavourRefused) {
                 throw org.gradle.api.GradleException("$file: refused: ${e.message}")

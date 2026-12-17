@@ -90,6 +90,17 @@ class FlavourTest {
             "android": {"package": "com.e", "provider": "com.e.P", "sources": "../app"}}""", "android.sources")
     }
 
+    @Test fun native() {
+        assertEquals(null, parse("{$managed}").native)
+        val assets = """"assets": {"logo": "l.png", "icon": "i.png"}"""
+        val f = parse("""{"format": 1, "id": "e", "product": "E", "mode": "managed", $assets,
+            "android": {"package": "com.e", "provider": "com.e.P", "native": "jni"}}""")
+        assertEquals("jni", f.native)
+        for (bad in listOf("\"../jni\"", "\"/tmp\"", "1"))
+            refused("""{"format": 1, "id": "e", "product": "E", "mode": "managed", $assets,
+                "android": {"package": "com.e", "provider": "com.e.P", "native": $bad}}""", "android.native")
+    }
+
     @Test fun hiddenCharactersDoNotCount() {
         // 32 characters and a right-to-left override: still 32
         parse("""{"format": 1, "id": "uvpn", "product": "${"x".repeat(32)}‮"}""")

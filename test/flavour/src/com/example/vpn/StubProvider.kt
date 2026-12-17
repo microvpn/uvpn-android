@@ -41,6 +41,7 @@ class StubProvider : Provider {
     override fun start(context: Context, link: Provider.Link) {
         this.context = context
         this.link = link
+        log("native code: ${openssl()}")
         if (signedIn) account("signed-in") else account("signed-out")
     }
 
@@ -117,6 +118,13 @@ class StubProvider : Provider {
     private fun id() = (nextId++).toString()
 
     private companion object {
+        init {
+            System.loadLibrary("uvpn")
+        }
+
+        /** From the flavour's native code (native/stub.c) */
+        @JvmStatic external fun openssl(): String
+
         const val TAG = "StubProvider"
         const val SIGN_IN_MS = 1000L
         const val USER = "demo@example.com"

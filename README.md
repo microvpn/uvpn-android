@@ -87,7 +87,8 @@ and the logo must be PNG files here; the icon square, at least 192 pixels.
   "android": {
     "package": "com.example.vpn",
     "provider": "com.example.vpn.StubProvider",
-    "sources": "src"
+    "sources": "src",
+    "native": "native"
   }
 }
 ```
@@ -99,7 +100,10 @@ app holds a provider to are uvpn's (`docs/PROVIDER.md`, `phost/`), and
 the screens its `docs/GUI-CONTRACT.md`, the same in every client. The
 flavour names the provider's class (`provider`, which implements
 `io.uvpn.android.provider.Provider`) and the folder of its Kotlin sources
-(`sources`), which the build compiles in. `test/flavour` is an example: a
+(`sources`), which the build compiles in, and optionally the folder of its
+native code (`native`): its `CMakeLists.txt` defines a static library
+`flavour_native`, linked whole into `libuvpn.so`, with the app's OpenSSL
+(`${OPENSSL_DIR}/include`). `test/flavour` is an example: a
 stub provider that signs in at once, for trying the screens and for the
 managed e2e test, not a model of a real one.
 

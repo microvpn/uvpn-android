@@ -93,6 +93,18 @@ target_compile_options(uvpn PRIVATE -Wall -Wextra)
 # uncompressed .so is 16 KB zip-aligned by AGP >= 8.5.1.
 target_link_options(uvpn PRIVATE "-Wl,-z,max-page-size=16384")
 
+# The flavour's native code (flavour.json's android.native): its folder
+# defines the static library flavour_native, linked whole, so that its JNI
+# functions stay, and with uvpn's OpenSSL (${OPENSSL_DIR}/include, lib/)
+if(FLAVOUR_NATIVE)
+    add_subdirectory(${FLAVOUR_NATIVE} flavour_native)
+    if(NOT TARGET flavour_native)
+        message(FATAL_ERROR "${FLAVOUR_NATIVE}: defines no flavour_native library")
+    endif()
+    target_link_libraries(uvpn
+        -Wl,--whole-archive flavour_native -Wl,--no-whole-archive)
+endif()
+
 target_link_libraries(uvpn
     ${OPENSSL_DIR}/lib/libssl.a
     ${OPENSSL_DIR}/lib/libcrypto.a
