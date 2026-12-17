@@ -80,6 +80,7 @@ class MainActivity : AppCompatActivity() {
         binding.content.padForSystemBars()
         store = ProfileStore(this)
         signInPending = savedInstanceState?.getBoolean(KEY_SIGN_IN) ?: false
+        ProviderHost.start(this)
 
         if (UvpnState.selectedProfile.value == null)
             UvpnState.selectedProfile.value = store.lastUsed ?: store.names().firstOrNull()

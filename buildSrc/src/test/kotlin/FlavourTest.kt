@@ -21,7 +21,8 @@ class FlavourTest {
     }
 
     private val managed = """"format": 1, "id": "example", "product": "Example VPN", "mode": "managed",
-        "assets": {"logo": "logo.png", "icon": "icon.png"}, "android": {"package": "com.example.vpn"}"""
+        "assets": {"logo": "logo.png", "icon": "icon.png"},
+        "android": {"package": "com.example.vpn", "provider": "com.example.vpn.ExampleProvider", "sources": "src"}"""
 
     @Test fun vanilla() {
         val f = parse("""{"format": 1, "id": "uvpn", "product": "uvpn", "mode": "vanilla"}""")
@@ -72,6 +73,21 @@ class FlavourTest {
             "android.package")
         refused("""{"format": 1, "id": "example", "product": "E", "android": {"package": "nodots"}}""",
             "android.package")
+    }
+
+    @Test fun provider() {
+        val f = parse("{$managed}")
+        assertEquals("com.example.vpn.ExampleProvider", f.provider)
+        assertEquals("src", f.sources)
+        val assets = """"assets": {"logo": "l.png", "icon": "i.png"}"""
+        refused("""{"format": 1, "id": "e", "product": "E", "mode": "managed", $assets,
+            "android": {"package": "com.e"}}""", "android.provider")
+        refused("""{"format": 1, "id": "e", "product": "E", "android": {"package": "com.e", "provider": "com.e.P"}}""",
+            "android.provider")
+        refused("""{"format": 1, "id": "e", "product": "E", "mode": "managed", $assets,
+            "android": {"package": "com.e", "provider": "P; evil()"}}""", "android.provider")
+        refused("""{"format": 1, "id": "e", "product": "E", "mode": "managed", $assets,
+            "android": {"package": "com.e", "provider": "com.e.P", "sources": "../app"}}""", "android.sources")
     }
 
     @Test fun hiddenCharactersDoNotCount() {

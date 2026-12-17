@@ -47,6 +47,7 @@ add_custom_target(uvpn_version
 
 add_library(uvpn SHARED
     jni_bridge.c
+    phost_jni.c
     ${LIBDCO_ROOT}/src/udco.c
     ${LIBDCO_ROOT}/src/udco_linux.c
     ${LIBDCO_ROOT}/src/udco_pktio.c
@@ -66,13 +67,15 @@ add_library(uvpn SHARED
     ${UVPN_ROOT}/src/crypto.c
     ${UVPN_ROOT}/src/rawkey.c
     ${UVPN_ROOT}/src/session.c
-    ${UVPN_ROOT}/src/log.c)
+    ${UVPN_ROOT}/src/log.c
+    ${UVPN_ROOT}/phost/phost.c)
 
 add_dependencies(uvpn uvpn_version)
 
 target_include_directories(uvpn PRIVATE
     ${UVPN_ROOT}/src
     ${UVPN_ROOT}/include
+    ${UVPN_ROOT}/phost
     ${LIBDCO_ROOT}/include
     ${LIBDCO_ROOT}/src
     ${OPENSSL_DIR}/include

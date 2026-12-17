@@ -2,7 +2,9 @@
 /*
  * The app's code that comes from the flavour: FlavourTexts, its texts by
  * the contract's keys, defaults filled in, which the managed screens show
- * and their tests check against the contract's vectors.
+ * and their tests check against the contract's vectors; and
+ * FlavourProvider, which makes the flavour's provider (managed mode), or
+ * none.
  */
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
@@ -28,6 +30,7 @@ abstract class FlavourCodeTask : DefaultTask() {
         val out = outputDir.get().asFile
         out.deleteRecursively()
         write(out, "FlavourTexts.kt", texts(f.texts))
+        write(out, "FlavourProvider.kt", provider(f.provider))
     }
 
     private fun write(out: File, name: String, text: String) {
@@ -51,6 +54,13 @@ abstract class FlavourCodeTask : DefaultTask() {
             b.append("}\n")
             return b.toString()
         }
+
+        fun provider(provider: String?) = HEADER +
+            "import io.uvpn.android.provider.Provider\n\n" +
+            "/** The flavour's provider, or none: not a managed build */\n" +
+            "internal object FlavourProvider {\n" +
+            "    fun create(): Provider? = ${if (provider == null) "null" else "$provider()"}\n" +
+            "}\n"
 
         /** @s as a Kotlin string literal */
         fun kstr(s: String): String {

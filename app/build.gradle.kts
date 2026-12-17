@@ -112,6 +112,10 @@ androidComponents {
     onVariants { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(flavourRes, FlavourResTask::outputDir)
         variant.sources.kotlin?.addGeneratedSourceDirectory(flavourCode, FlavourCodeTask::outputDir)
+        // the flavour's provider (managed mode), compiled in
+        flavour.sources?.let {
+            variant.sources.kotlin?.addStaticSourceDirectory(File(flavourFolder, it).absolutePath)
+        }
     }
 }
 

@@ -65,6 +65,9 @@ object UvpnState {
 
     val state = MutableLiveData(UvpnVpnService.State.DISCONNECTED)
     val stateDetail = MutableLiveData("")
+    /** The session was stopped by the user's Disconnect (the screen, the
+     *  notification, the tile), not by a failure; set before the state */
+    @Volatile var userStopped = false
     val stats = MutableLiveData<Stats?>(null)
     val info = MutableLiveData<ConnInfo?>(null)
     // Every peer, refreshed with each stats poll (empty when disconnected).

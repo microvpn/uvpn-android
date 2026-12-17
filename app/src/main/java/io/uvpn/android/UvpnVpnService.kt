@@ -50,6 +50,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         const val EXTRA_PROFILE = "profile"      // name in the ProfileStore
         const val EXTRA_USERNAME = "username"    // auth-user-pass (bare directive)
         const val EXTRA_PASSWORD = "password"
+        const val EXTRA_MANAGED = "managed"      // the provider's profile (EXTRA_CONFIG)
         private const val TAG = "UvpnService"
         private const val CHANNEL = "uvpn"
         private const val MTU = 1416 // mirrors the native data plane
@@ -68,7 +69,9 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
     private var statusDetail = ""
     @Volatile private var established = false
     private var engineRunning = false
-    private var userStopped = false
+    private var userStopped: Boolean // shared: the provider's host reads it
+        get() = UvpnState.userStopped
+        set(v) { UvpnState.userStopped = v }
     private var restartPending = false
     private var startScheduled = false // stopped for a restart, starting in a moment
 
@@ -109,6 +112,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
         // protect()/establish() can deadlock against the system's VPN
         // bring-up (main thread stuck in binder, observed as ANR).
         registerNetworkCallback()
+        // managed mode: the provider runs while the app does, whichever starts it
+        ProviderHost.start(this)
         // A previous process may have been killed mid-session, leaving the
         // engine config (typed credentials) and per-profile key files
         // behind.  Sweep them unless an engine from an earlier service
@@ -137,7 +142,8 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
                     store.lastUsed = it
                     UvpnState.selectedProfile.postValue(it)
                 }
-                profileName = profile ?: UvpnState.selectedProfile.value
+                profileName = if (intent.getBooleanExtra(EXTRA_MANAGED, false)) getString(R.string.app_name)
+                    else profile ?: UvpnState.selectedProfile.value
                 val user = intent.getStringExtra(EXTRA_USERNAME)
                 val pass = intent.getStringExtra(EXTRA_PASSWORD)
                 if ((user != null && !ConfigMerge.credentialSafe(user)) ||
