@@ -53,8 +53,8 @@ class UvpnTileService : TileService() {
     private fun update() {
         val tile = qsTile ?: return
         val state = UvpnState.state.value ?: UvpnVpnService.State.DISCONNECTED
-        val profile = UvpnState.activeProfiles.value?.firstOrNull()
-            ?: profileToConnect(ProfileStore(this))
+        val profile = if (ProviderHost.managed) null
+            else UvpnState.activeProfiles.value?.firstOrNull() ?: profileToConnect(ProfileStore(this))
         tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_uvpn)
         tile.label = getString(R.string.app_name)
         tile.state = if (state == UvpnVpnService.State.DISCONNECTED)
@@ -64,7 +64,10 @@ class UvpnTileService : TileService() {
                 UvpnVpnService.State.CONNECTED -> profile
                 UvpnVpnService.State.CONNECTING,
                 UvpnVpnService.State.RECONNECTING -> getString(R.string.connecting_ellipsis)
-                UvpnVpnService.State.DISCONNECTED -> profile ?: getString(R.string.tile_no_profile)
+                UvpnVpnService.State.DISCONNECTED -> when {
+                    ProviderHost.managed -> null
+                    else -> profile ?: getString(R.string.tile_no_profile)
+                }
             }
         }
         tile.updateTile()
@@ -83,6 +86,18 @@ class UvpnTileService : TileService() {
         if (UvpnState.state.value != UvpnVpnService.State.DISCONNECTED) {
             startService(Intent(this, UvpnVpnService::class.java)
                 .setAction(UvpnVpnService.ACTION_DISCONNECT))
+            return
+        }
+        if (ProviderHost.managed) {
+            // the provider's tunnel: ask it, signed in and consented to
+            ProviderHost.start(this)
+            if (ProviderHost.status.value?.get("account") != "signed-in" ||
+                VpnService.prepare(this) != null) {
+                openApp(null)
+                return
+            }
+            ProviderHost.press("connect")
+            connectAskedAt = now
             return
         }
         val store = ProfileStore(this)

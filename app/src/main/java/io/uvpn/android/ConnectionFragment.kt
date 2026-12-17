@@ -52,6 +52,11 @@ class ConnectionFragment : Fragment() {
         UvpnState.activeProfiles.observe(viewLifecycleOwner) { renderPeers() }
         b.addServer.setOnClickListener { chooseServerToAdd() }
         b.addServer.announceAsButton()
+        // managed mode: the tunnel is the provider's, and only it changes it
+        if (ProviderHost.managed) {
+            b.addServer.visibility = View.GONE
+            b.addServerSeparator.visibility = View.GONE
+        }
     }
 
     override fun onSaveInstanceState(out: Bundle) {
