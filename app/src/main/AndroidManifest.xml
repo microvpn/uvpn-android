@@ -61,6 +61,7 @@
                 <action android:name="io.uvpn.android.ADD" />
                 <action android:name="io.uvpn.android.REMOVE" />
                 <action android:name="io.uvpn.android.DISCONNECT" />
+                <action android:name="io.uvpn.android.USER" />
             </intent-filter>
         </receiver>
 
