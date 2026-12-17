@@ -62,7 +62,7 @@ object ProfileCheck {
         }
         AlertDialog.Builder(activity)
             .setTitle(R.string.profile_has_errors)
-            .setMessage(describe(c).ifEmpty { activity.getString(R.string.profile_invalid) })
+            .setMessage(describe(c).ifEmpty { activity.getString(R.string.profile_invalid, activity.getString(R.string.app_name)) })
             .setPositiveButton(anywayLabel) { _, _ -> proceed() }
             .setNegativeButton(R.string.fix_it, null)
             .show()

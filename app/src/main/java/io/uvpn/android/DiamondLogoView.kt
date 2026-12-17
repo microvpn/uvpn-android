@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.drawable.Drawable
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.AttributeSet
@@ -16,8 +17,10 @@ import kotlin.math.sin
  * The uvpn logo, a diamond outline around a smaller filled diamond, drawn
  * as the desktop client draws it.  As the status orb its colours follow
  * the connection and, while not idle, a soft halo pulses around it: slowly
- * when connected, faster while connecting.  As a profile mark it is small,
- * without a halo, filled only when the profile is the selected one.
+ * when connected, faster while connecting.  A flavour with a logo shows
+ * it there instead, inside a ring that carries the same.  As a profile
+ * mark it is small, without a halo, filled only when the profile is the
+ * selected one.
  */
 class DiamondLogoView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyle: Int = 0,
@@ -31,6 +34,10 @@ class DiamondLogoView @JvmOverloads constructor(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outer = Path()
     private val inner = Path()
+    // the flavour's logo, for the orb; null: the diamond
+    private val logo: Drawable? =
+        if (resources.getBoolean(R.bool.flavour_has_logo)) context.getDrawable(R.drawable.flavour_logo)
+        else null
 
     /** Connection state shown by the orb; ignored by the row styles. */
     var mode = Mode.IDLE
@@ -81,12 +88,17 @@ class DiamondLogoView @JvmOverloads constructor(
         // the halo reaches about 0.3 r past the outline
         val r = half / 1.3f
         val (edge, core) = when (mode) {
-            Mode.IDLE -> color(R.color.idle) to color(R.color.idle)
+            Mode.IDLE -> color(R.color.orb_off) to color(R.color.orb_off)
             Mode.CONNECTING -> color(R.color.warn) to color(R.color.upload)
-            Mode.CONNECTED -> color(R.color.accent) to color(R.color.download)
+            Mode.CONNECTED -> color(R.color.orb_on) to color(R.color.download)
         }
-        diamond(outer, cx, cy, r)
-        diamond(inner, cx, cy, r * 0.43f)
+        if (logo != null) {
+            outer.reset()
+            outer.addCircle(cx, cy, r, Path.Direction.CW)
+        } else {
+            diamond(outer, cx, cy, r)
+            diamond(inner, cx, cy, r * 0.43f)
+        }
         paint.style = Paint.Style.STROKE
 
         if (mode != Mode.IDLE) {
@@ -110,6 +122,14 @@ class DiamondLogoView @JvmOverloads constructor(
         paint.strokeWidth = r * 0.076f
         canvas.drawPath(outer, paint)
 
+        if (logo != null) {
+            // the logo's box, inside the ring with a margin
+            val h = (r * 0.62f).toInt()
+            logo.setBounds(cx.toInt() - h, cy.toInt() - h, cx.toInt() + h, cy.toInt() + h)
+            logo.alpha = if (mode == Mode.IDLE) 179 else 255
+            logo.draw(canvas)
+            return
+        }
         paint.style = Paint.Style.FILL
         paint.color = core
         paint.alpha = if (mode == Mode.IDLE) 128 else 255

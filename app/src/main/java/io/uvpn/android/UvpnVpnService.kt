@@ -607,7 +607,7 @@ class UvpnVpnService : VpnService(), UvpnNative.Listener {
             return 0
         }
 
-        val builder = Builder().setSession("uvpn").setMtu(MTU)
+        val builder = Builder().setSession(getString(R.string.app_name)).setMtu(MTU)
         try {
             c.addrs.forEach { builder.addAddress(it.ip, it.prefix) }
             // a route left out would let its traffic outside the tunnel:

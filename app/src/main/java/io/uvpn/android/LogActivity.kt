@@ -32,7 +32,7 @@ class LogActivity : AppCompatActivity() {
         if (text.isBlank()) return
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.log_share_subject))
+            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.log_share_subject, getString(R.string.app_name)))
             putExtra(Intent.EXTRA_TEXT, text)
         }
         startActivity(Intent.createChooser(intent, getString(R.string.share_log)))
