@@ -7,8 +7,10 @@
  * contract's flavour.json vectors are their cases.
  *
  * Android adds an "android" object, which the other platforms ignore:
- * "package", the application id a branded build is published under.
- * uvpn's own flavour keeps io.uvpn.android; any other names its own.
+ * "package", the application id a branded build is published under
+ * (uvpn's own flavour keeps io.uvpn.android; any other names its own);
+ * in managed mode "provider", the class of the flavour's provider, and
+ * "sources", the folder in the flavour holding its Kotlin sources.
  */
 import groovy.json.JsonSlurper
 import java.io.File
@@ -26,6 +28,8 @@ class Flavour(
     val texts: Map<String, String>,
     val support: String?,
     val packageName: String,
+    val provider: String?,
+    val sources: String?,
 ) {
     companion object {
         const val UVPN_PACKAGE = "io.uvpn.android"
@@ -74,6 +78,8 @@ class Flavour(
         private val ASSET = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]*\\.(svg|png)")
         private val COLOUR = Regex("#[0-9A-Fa-f]{6}")
         private val PACKAGE = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
+        private val CLASS = Regex("[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)+")
+        private val FOLDER = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]*")
 
         private fun text(v: Any?, key: String, lo: Int, hi: Int): String {
             if (v !is String) throw FlavourRefused(key, "not a string")
@@ -151,7 +157,7 @@ class Flavour(
 
             if (!android)
                 return Flavour(dir, id, product, managed, got["logo"], got["icon"], cols, out,
-                    support as String?, "")
+                    support as String?, "", null, null)
 
             // Android's own: the application id
             val droid = obj(f["android"] ?: emptyMap<String, Any>(), "android")
@@ -165,9 +171,19 @@ class Flavour(
                     throw FlavourRefused("android.package", "uvpn's own")
                 else -> pkg
             }
+            val provider = droid["provider"]
+            if (managed && provider == null)
+                throw FlavourRefused("android.provider", "required in managed mode")
+            if (!managed && provider != null)
+                throw FlavourRefused("android.provider", "only in managed mode")
+            if (provider != null && (provider !is String || !CLASS.matches(provider)))
+                throw FlavourRefused("android.provider", "not a class name")
+            val sources = droid["sources"]
+            if (sources != null && (sources !is String || !FOLDER.matches(sources)))
+                throw FlavourRefused("android.sources", "not a folder in the flavour's folder")
 
             return Flavour(dir, id, product, managed, got["logo"], got["icon"], cols, out,
-                support as String?, packageName)
+                support as String?, packageName, provider as String?, sources as String?)
         }
 
         /** The flavour in folder @dir, its assets checked as Android takes them */
@@ -186,6 +202,8 @@ class Flavour(
                     if (k == "icon" && (w != h || w < 192))
                         throw FlavourRefused("assets.icon", "${w}x$h: the icon must be square, at least 192")
                 }
+                if (f.sources != null && !File(dir, f.sources).isDirectory)
+                    throw FlavourRefused("android.sources", "${f.sources}: no such folder")
                 return f
             } catch (e: FlavourRefused) {
                 throw org.gradle.api.GradleException("$file: refused: ${e.message}")
