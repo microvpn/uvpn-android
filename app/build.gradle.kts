@@ -129,4 +129,6 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.lifecycle:lifecycle-livedata-ktx:2.8.7")
     testImplementation("junit:junit:4.13.2")
+    // the contract's vectors: android.jar's org.json is a stub in JVM tests
+    testImplementation("org.json:json:20240303")
 }

@@ -143,7 +143,9 @@
             android:layout_height="wrap_content"
             android:orientation="vertical" />
 
-        <View style="@style/Uvpn.Separator" />
+        <View
+            android:id="@+id/add_server_separator"
+            style="@style/Uvpn.Separator" />
 
         <LinearLayout
             android:id="@+id/add_server"

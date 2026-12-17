@@ -54,6 +54,21 @@
         <item name="android:textColor">@color/on_accent</item>
     </style>
 
+    <!-- a secondary action as a text: Show log, Sign out, ... -->
+    <style name="Widget.Uvpn.Link" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:textAppearance">@style/TextAppearance.Uvpn.Body</item>
+        <item name="android:textColor">@color/label</item>
+    </style>
+
     <style name="Widget.Uvpn.Button.Neutral" parent="Widget.Material3.Button.OutlinedButton">
         <item name="android:minHeight">52dp</item>
         <item name="android:minWidth">260dp</item>

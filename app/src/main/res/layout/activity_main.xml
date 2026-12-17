@@ -55,6 +55,35 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="22dp" />
 
+        <!-- managed mode: who is signed in, or why the tunnel went down,
+             and what else the account allows -->
+        <TextView
+            android:id="@+id/account_line"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:textAppearance="@style/TextAppearance.Uvpn.Small"
+            android:textColor="@color/text_dim"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/account_actions"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/sign_out"
+                style="@style/Widget.Uvpn.Link" />
+
+            <TextView
+                android:id="@+id/remove_device"
+                style="@style/Widget.Uvpn.Link" />
+        </LinearLayout>
+
         <androidx.fragment.app.FragmentContainerView
             android:id="@+id/profiles_section"
             android:name="io.uvpn.android.ProfilesFragment"

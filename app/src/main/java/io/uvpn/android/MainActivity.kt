@@ -55,6 +55,10 @@ class MainActivity : AppCompatActivity() {
         pending = null
     }
 
+    private val managedConsent = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result -> ProviderHost.consented(result.resultCode == RESULT_OK) }
+
     // Android 13+: the foreground-service notification is suppressed
     // without this runtime grant, so the ongoing "connected" notification
     // would never appear.
@@ -71,6 +75,7 @@ class MainActivity : AppCompatActivity() {
 
     // drives the uptime and the "…" of busy states
     private val ticker = Handler(Looper.getMainLooper())
+    private var managedScreen: ManagedScreen? = null
     private var dots = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,6 +103,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.primaryButton.setOnClickListener { onPrimary() }
+        if (ProviderHost.managed) {
+            binding.signOut.text = FlavourTexts["sign_out"]
+            binding.removeDevice.text = FlavourTexts["remove_device"]
+            binding.signOut.setOnClickListener { ProviderHost.press("sign-out") }
+            binding.removeDevice.setOnClickListener { confirmRemoveDevice() }
+            binding.signOut.announceAsButton()
+            binding.removeDevice.announceAsButton()
+            ProviderHost.status.observe(this) { render() }
+            // the provider's profile waits for the user's VPN consent
+            ProviderHost.consentNeeded.observe(this) { needed ->
+                if (!needed) return@observe
+                val intent = VpnService.prepare(this)
+                if (intent == null) ProviderHost.consented(true) else managedConsent.launch(intent)
+            }
+        }
         binding.showLog.setOnClickListener {
             startActivity(Intent(this, LogActivity::class.java))
         }
@@ -188,7 +208,7 @@ class MainActivity : AppCompatActivity() {
             UvpnVpnService.State.RECONNECTING -> Phase.CONNECTING
             UvpnVpnService.State.DISCONNECTED -> when {
                 UvpnState.stateDetail.value == "disconnecting" -> Phase.DISCONNECTING
-                store.names().isEmpty() -> Phase.NO_PROFILES
+                !ProviderHost.managed && store.names().isEmpty() -> Phase.NO_PROFILES
                 else -> Phase.IDLE
             }
         }
@@ -203,6 +223,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun render() {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (ProviderHost.managed) return renderManaged()
         val phase = phase()
         binding.orb.mode = when (phase) {
             Phase.CONNECTED -> DiamondLogoView.Mode.CONNECTED
@@ -305,7 +326,66 @@ class MainActivity : AppCompatActivity() {
         btn.alpha = if (enabled) 1f else 0.45f
     }
 
+    // --- managed mode: the account, then its tunnel ---
+
+    /** The screen in managed mode: a function of the provider's status
+     *  (ManagedScreen), its texts the flavour's */
+    private fun renderManaged() {
+        val status = ProviderHost.status.value.orEmpty()
+        val screen = ManagedScreen.of(status, FlavourTexts.all)
+        managedScreen = screen
+        binding.orb.mode = when (screen.screen) {
+            "connected" -> DiamondLogoView.Mode.CONNECTED
+            "connecting", "disconnecting" -> DiamondLogoView.Mode.CONNECTING
+            else -> DiamondLogoView.Mode.IDLE
+        }
+        binding.title.text = status["account-org"]?.let { Clean.text(it, 64, lines = false) }
+            ?.ifEmpty { null } ?: getString(R.string.app_name)
+        binding.profilesSection.visibility = View.GONE
+        binding.sessionSection.visibility =
+            if (screen.screen == "connected" || screen.screen == "connecting") View.VISIBLE else View.GONE
+
+        // the first button is the primary one; the account's go under it
+        val primary = screen.buttons.firstOrNull { it != "sign_out" && it != "remove_device" }
+        binding.primaryButton.visibility = if (primary == null) View.INVISIBLE else View.VISIBLE
+        if (primary != null) setPrimary(FlavourTexts[primary], accent = primary == "sign_in" || primary == "connect")
+        binding.signOut.visibility = if ("sign_out" in screen.buttons) View.VISIBLE else View.GONE
+        binding.removeDevice.visibility = if ("remove_device" in screen.buttons) View.VISIBLE else View.GONE
+        binding.accountActions.visibility =
+            if (binding.signOut.visibility == View.VISIBLE || binding.removeDevice.visibility == View.VISIBLE)
+                View.VISIBLE else View.GONE
+
+        ticker.removeCallbacksAndMessages(null)
+        val sub = binding.subtitle
+        sub.contentDescription = null
+        sub.setTextColor(getColor(if (screen.warning) R.color.warn else R.color.text_dim))
+        if (screen.line != null) sub.text = FlavourTexts[screen.line]
+        else if (screen.screen == "connected") tick() // the uptime
+        else sub.text = ""
+
+        // under: the provider's text, else who is signed in
+        val user = status["account-user"]?.let { Clean.text(it, 64, lines = false) }
+            .takeIf { screen.screen == "ready" || screen.screen == "connected" }
+        binding.accountLine.text = screen.under ?: user.orEmpty()
+        binding.accountLine.visibility = if (binding.accountLine.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+
+    /** The primary button's press: its text key as the provider's action */
+    private fun onPrimaryManaged() {
+        val primary = managedScreen?.buttons?.firstOrNull { it != "sign_out" && it != "remove_device" } ?: return
+        ProviderHost.press(primary.replace('_', '-'))
+    }
+
+    private fun confirmRemoveDevice() {
+        AlertDialog.Builder(this)
+            .setMessage(FlavourTexts["remove_confirm"])
+            .setPositiveButton(FlavourTexts["remove_confirm_ok"]) { _, _ -> ProviderHost.press("remove-device") }
+            .setNegativeButton(FlavourTexts["cancel"], null)
+            .show()
+    }
+
     private fun onPrimary() {
+        if (ProviderHost.managed) return onPrimaryManaged()
         when (phase()) {
             Phase.NO_PROFILES -> profiles()?.showAddMenu(binding.primaryButton)
             Phase.IDLE -> profile()?.let { requestConnect(it) }
