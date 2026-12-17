@@ -27,10 +27,11 @@ if(NOT EXISTS "${UVPN_ROOT}/src/main.c")
     message(FATAL_ERROR "uvpn sources not found at ${UVPN_ROOT} (git submodule update --init)")
 endif()
 # libdco keeps its Linux event loop, sockets and tun in their own files
-# (*_linux.c) since it was split for Windows; an older libdco checkout
-# cannot build this tree
-if(NOT EXISTS "${LIBDCO_ROOT}/src/socket_linux.c")
-    message(FATAL_ERROR "libdco sources not found at ${LIBDCO_ROOT} (git submodule update --init), or too old (no src/socket_linux.c)")
+# (*_linux.c) since it was split for Windows, and the packet interface
+# they share in udco_pktio.c; an older libdco checkout cannot build this
+# tree
+if(NOT EXISTS "${LIBDCO_ROOT}/src/udco_pktio.c")
+    message(FATAL_ERROR "libdco sources not found at ${LIBDCO_ROOT} (git submodule update --init), or too old (no src/udco_pktio.c)")
 endif()
 if(NOT EXISTS "${OPENSSL_DIR}/lib/libcrypto.a")
     message(FATAL_ERROR "OpenSSL for ${ANDROID_ABI} not found — run scripts/build-openssl-android.sh")
@@ -48,6 +49,7 @@ add_library(uvpn SHARED
     jni_bridge.c
     ${LIBDCO_ROOT}/src/udco.c
     ${LIBDCO_ROOT}/src/udco_linux.c
+    ${LIBDCO_ROOT}/src/udco_pktio.c
     ${LIBDCO_ROOT}/src/udco_udp.c
     ${LIBDCO_ROOT}/src/udco_udp_linux.c
     ${LIBDCO_ROOT}/src/socket.c
