@@ -103,7 +103,9 @@ flavour names the provider's class (`provider`, which implements
 (`sources`), which the build compiles in, and optionally the folder of its
 native code (`native`): its `CMakeLists.txt` defines a static library
 `flavour_native`, linked whole into `libuvpn.so`, with the app's OpenSSL
-(`${OPENSSL_DIR}/include`). `test/flavour` is an example: a
+(`${OPENSSL_DIR}/include`). It shares one symbol space with uvpn, libdco
+and OpenSSL: a global name of its own that one of theirs also has fails
+the link, so give them a prefix, or make them static. `test/flavour` is an example: a
 stub provider that signs in at once, for trying the screens and for the
 managed e2e test, not a model of a real one.
 
