@@ -84,9 +84,24 @@ and the logo must be PNG files here; the icon square, at least 192 pixels.
   "mode": "managed",
   "assets": { "logo": "logo.png", "icon": "icon.png" },
   "colours": { "accent": "#2F6FEB" },
-  "android": { "package": "com.example.vpn" }
+  "android": {
+    "package": "com.example.vpn",
+    "provider": "com.example.vpn.StubProvider",
+    "sources": "src"
+  }
 }
 ```
+
+In managed mode a **provider**, the vendor's code, signs the user in to
+the organisation's controller and hands the app a profile; the app checks
+it, runs the tunnel and shows the account. The protocol and the rules the
+app holds a provider to are uvpn's (`docs/PROVIDER.md`, `phost/`), and
+the screens its `docs/GUI-CONTRACT.md`, the same in every client. The
+flavour names the provider's class (`provider`, which implements
+`io.uvpn.android.provider.Provider`) and the folder of its Kotlin sources
+(`sources`), which the build compiles in. `test/flavour` is an example: a
+stub provider that signs in at once, for trying the screens and for the
+managed e2e test, not a model of a real one.
 
 ## Testing
 
@@ -100,6 +115,8 @@ bash scripts/emulator-e2e-test.sh              # one server: auth, routes, DNS, 
 bash scripts/emulator-multiserver-e2e-test.sh  # two servers in one session
 bash scripts/build-linux.sh                    # once: uvpn + libdco for Linux, the mesh test's peer
 bash scripts/emulator-mesh-e2e-test.sh         # a mesh profile
+gradle assembleDebug -Pflavour=test/flavour
+bash scripts/emulator-managed-e2e-test.sh      # managed mode: the example flavour's stub provider
 bash scripts/ci.sh                             # build + e2e (SKIP_EMULATOR=1 to only build)
 ```
 

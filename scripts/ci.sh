@@ -32,6 +32,9 @@ if [ ! -d prebuilt/arm64-v8a ] || [ ! -d prebuilt/x86_64 ]; then
         bash scripts/build-openssl-android.sh
 fi
 
+echo "[ci] Checking the flavour rules (buildSrc)..."
+gradle --no-daemon -p buildSrc test
+
 echo "[ci] Running unit tests..."
 gradle --no-daemon testDebugUnitTest
 
@@ -39,7 +42,9 @@ echo "[ci] Building APK..."
 gradle --no-daemon assembleDebug
 
 if [ "${SKIP_EMULATOR:-0}" = 1 ]; then
-    echo "[ci] SKIP_EMULATOR=1 — done (unit tests and build only)."
+    echo "[ci] Building the example managed flavour..."
+    gradle --no-daemon assembleDebug -Pflavour=test/flavour
+    echo "[ci] SKIP_EMULATOR=1 — done (unit tests and builds only)."
     exit 0
 fi
 
@@ -55,3 +60,10 @@ bash scripts/build-linux.sh
 
 echo "[ci] Running emulator mesh + servers end-to-end test..."
 bash scripts/emulator-mesh-e2e-test.sh
+
+# managed mode: the example flavour and its stub provider (this build
+# replaces the vanilla APK the tests above used)
+echo "[ci] Building the example managed flavour..."
+gradle --no-daemon assembleDebug -Pflavour=test/flavour
+echo "[ci] Running emulator managed-mode end-to-end test..."
+bash scripts/emulator-managed-e2e-test.sh

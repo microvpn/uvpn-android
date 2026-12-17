@@ -26,6 +26,12 @@ import android.util.Log
  *       -a io.uvpn.android.REMOVE --es profile <name>
  *   adb shell am broadcast -n io.uvpn.android/.ControlReceiver \
  *       -a io.uvpn.android.DISCONNECT
+ *   adb shell am broadcast -n <package>/io.uvpn.android.ControlReceiver \
+ *       -a io.uvpn.android.USER --es action sign-in|cancel|connect|disconnect|sign-out|remove-device
+ *
+ * USER (managed mode) presses one of the account's buttons, as the screen
+ * does: the press goes to the provider.  A branded build has its own
+ * package, so the component is named in full.
  *
  * IMPORT only stores the profile (base64 config text, default name
  * "imported"); connect it with CONNECT.  CONNECT requires the VPN consent
@@ -40,6 +46,9 @@ class ControlReceiver : BroadcastReceiver() {
         /** IMPORT: set the profile's "Allow non-PQC handshake" option */
         const val EXTRA_ALLOW_NON_PQC = "allow_non_pqc"
         const val EXTRA_CONFIG_B64 = "config_b64"
+        /** Managed mode: press a button of the account's, as the screen does */
+        const val ACTION_USER = "io.uvpn.android.USER"
+        const val EXTRA_ACTION = "action"
         private const val TAG = "UvpnControl"
     }
 
@@ -76,6 +85,14 @@ class ControlReceiver : BroadcastReceiver() {
             UvpnVpnService.ACTION_DISCONNECT -> {
                 svc.action = UvpnVpnService.ACTION_DISCONNECT
                 context.startService(svc)
+            }
+            ACTION_USER -> {
+                if (!ProviderHost.managed) {
+                    Log.w(TAG, "user: not a managed build")
+                    return
+                }
+                ProviderHost.start(context)
+                ProviderHost.press(intent.getStringExtra(EXTRA_ACTION) ?: return)
             }
         }
     }
