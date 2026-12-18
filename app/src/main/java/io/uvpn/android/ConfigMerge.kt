@@ -42,7 +42,7 @@ object ConfigMerge {
     // ------------------------------------------------------------------
 
     private sealed class Item {
-        /** A directive line, trimmed; [start, end) is its raw text. */
+        /** A directive line, trimmed; [start, end) is its raw text, CRs dropped. */
         class Line(val text: String, val start: Int, val end: Int) : Item()
 
         /** An inline `<tag>` block and its raw content. */
@@ -53,15 +53,19 @@ object ConfigMerge {
     private fun coreSpace(c: Char) =
         c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r'
 
+    /** The core drops every CR before it parses: "tun\r-fd" is tun-fd. */
+    private fun withoutCr(config: String) = config.replace("\r", "")
+
     /**
-     * @config as the core reads it: lines split at LF, trimmed, comments
-     * skipped; a trimmed `<tag>` line opens a block whose content runs to
-     * the first `</tag>` at the start of a raw line, and the rest of that
-     * line is read as a new line.  Stops where the core would fail (an
-     * unterminated block or an overlong tag), which keeps the engine from
-     * starting anyway.
+     * @raw as the core reads it: CRs dropped, lines split at LF, trimmed,
+     * comments skipped; a trimmed `<tag>` line opens a block whose content
+     * runs to the first `</tag>` at the start of a raw line, and the rest
+     * of that line is read as a new line.  Stops where the core would fail
+     * (an unterminated block or an overlong tag), which keeps the engine
+     * from starting anyway.
      */
-    private fun parse(config: String): List<Item> {
+    private fun parse(raw: String): List<Item> {
+        val config = withoutCr(raw)
         val out = mutableListOf<Item>()
         val n = config.length
         var p = 0
@@ -125,13 +129,14 @@ object ConfigMerge {
     private val UNSAFE_DIRECTIVES = setOf("tun-fd", "config")
 
     /**
-     * @config with every `tun-fd` / `config` directive the core would apply
-     * blanked out (its line kept, empty, so line numbers stay); [onDrop] is
-     * told each dropped directive.  The content of an inline block is data
-     * (e.g. a username) and is left alone.
+     * @config without its CRs and with every `tun-fd` / `config` directive
+     * the core would apply blanked out (its line kept, empty, so line
+     * numbers stay); [onDrop] is told each dropped directive.  The content
+     * of an inline block is data (e.g. a username) and is left alone.
+     * Hand the core the text returned, the one checked.
      */
     fun dropUnsafeDirectives(config: String, onDrop: (String) -> Unit): String {
-        var text = config
+        var text = withoutCr(config)
         // blanking a line cannot change how the text before it parses;
         // re-parse until nothing is left to drop, all the same
         while (true) {
